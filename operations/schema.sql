@@ -1,4 +1,4 @@
--- PROPOSED migration; do not run until the restored database has been inspected.
+-- Applied as operations_v1_additive_tables on 2027-01-01 after local PostgreSQL 17 validation.
 -- Extends existing household boundary, never changes old schema or inventory balances.
 begin;
 create table public.operations_orders (
