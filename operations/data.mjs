@@ -1,3 +1,4 @@
+import {preserveClassification} from './domain.mjs';
 const URL='https://tcpblqxybtcpkfsultxd.supabase.co';
 const KEY='sb_publishable_4jSNU5t3x1n6hqC4H0MRAw_ZN4v0Jub'; // Existing public client key; RLS controls all private records.
 export function client(){if(!window.supabase)throw new Error('Authentication library failed to load. Reload to retry.');return window.supabase.createClient(URL,KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});}
@@ -12,6 +13,6 @@ export async function saveLink(db,row){return result(db.from('operations_recipe_
 export async function saveCheck(db,row){return result(db.from('operations_stock_checks').upsert({...row,checked_at:new Date().toISOString()},{onConflict:'household_id,plan_date,ingredient_key'}).select().single());}
 export async function saveTask(db,row){return result(db.from('operations_tasks').upsert({...row,updated_at:new Date().toISOString()},{onConflict:'household_id,cycle_date,task_key'}).select().single());}
 export async function syncShopify(db,householdId,current){const {data,error}=await db.auth.getSession();if(error||!data.session)throw new Error('Sign in first.');const response=await fetch('/api/operations-shopify',{method:'POST',headers:{Authorization:`Bearer ${data.session.access_token}`,'Content-Type':'application/json'},body:'{}'});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.message||'Shopify sync is unavailable.');const rows=payload.orders||[],seen=new Set(payload.seenOrderIds||[]),incoming=new Set(rows.map(x=>x.source_key)),existing=new Map(current.map(x=>[x.source_key,x]));let inserts=0,updates=0;
- for(const row of rows){const old=existing.get(row.source_key);if(old){const {confirmed,...owned}=row;await patchOrder(db,old.id,owned);updates++;}else{await saveOrder(db,{...row,household_id:householdId});inserts++;}}
+ for(const row of rows){const old=existing.get(row.source_key);if(old){const {confirmed,...owned}=preserveClassification(old,row);await patchOrder(db,old.id,owned);updates++;}else{await saveOrder(db,{...row,household_id:householdId});inserts++;}}
  for(const old of current){if(old.source==='shopify'&&seen.has(old.source_key.slice(0,old.source_key.lastIndexOf(':')))&&!incoming.has(old.source_key)){await patchOrder(db,old.id,{source_eligible:false,source_state:'REMOVED_OR_EXCLUDED'});updates++;}}
  return {inserts,updates};}
