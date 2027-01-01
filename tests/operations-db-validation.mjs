@@ -1,0 +1,54 @@
+// Install @electric-sql/pglite@0.3.14 in a disposable directory; pass the package entry point as argv[2].
+const { PGlite } = await import(process.argv[2] || '@electric-sql/pglite');
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const db=new PGlite();
+const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002',ua='00000000-0000-4000-8000-000000000003',ub='00000000-0000-4000-8000-000000000004',ra='00000000-0000-4000-8000-000000000005',rb='00000000-0000-4000-8000-000000000006';
+const schema=`
+create role anon; create role authenticated;
+create schema auth;
+create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+grant usage on schema auth to anon,authenticated;
+grant usage on schema public to anon,authenticated;
+create table public.households(id uuid primary key default gen_random_uuid(), name text not null);
+create table public.household_members(household_id uuid not null references households(id) on delete cascade,user_id uuid not null,role text not null default 'member' check(role in ('owner','member')),created_at timestamptz not null default now(),primary key(household_id,user_id));
+alter table household_members enable row level security;
+grant select on household_members to authenticated;
+create policy household_members_self_select on household_members for select to authenticated using (user_id=(select auth.uid()));
+create function public.current_household_id() returns uuid language sql stable set search_path='' as $$select hm.household_id from public.household_members hm where hm.user_id=(select auth.uid()) order by hm.created_at limit 1$$;
+create table public.recipes(id uuid primary key default gen_random_uuid(),household_id uuid not null default current_household_id() references households(id) on delete restrict,name text not null check(btrim(name)<>''),unique(household_id,id));
+alter table recipes enable row level security;
+grant select on recipes to authenticated;
+create policy recipes_household_access on recipes for all to authenticated using (household_id=(select current_household_id())) with check (household_id=(select current_household_id()));
+insert into households(id,name) values ('${a}','A'),('${b}','B');
+insert into household_members(household_id,user_id,role) values ('${a}','${ua}','owner'),('${b}','${ub}','owner');
+insert into recipes(id,household_id,name) values ('${ra}','${a}','Recipe A'),('${rb}','${b}','Recipe B');
+`;
+try{
+ await db.exec(schema);
+ await db.exec(await readFile(new URL('../operations/schema.sql',import.meta.url),'utf8'));
+ const tables=['operations_orders','operations_recipe_links','operations_stock_checks','operations_tasks'];
+ const rls=await db.query("select relname,relrowsecurity from pg_class where relname=any($1)",[tables]);
+ assert.equal(rls.rows.filter(r=>r.relrowsecurity).length,4);
+ await db.exec("set role authenticated; select set_config('request.jwt.claim.sub','"+ua+"',false);");
+ const oid=(await db.query("insert into operations_orders(source,source_key,label,kind) values ('text','a-order','Order A','catering') returning id,household_id")).rows[0];
+ assert.equal(oid.household_id,a);
+ await db.query("insert into operations_recipe_links(line_key,recipe_id,yield_units_per_order_unit) values ('dish',$1,1)",[ra]);
+ await db.query("insert into operations_stock_checks(plan_date,ingredient_key,quantity) values ('2027-01-04','ingredient',2)");
+ await db.query("insert into operations_tasks(cycle_date,task_key,completed) values ('2027-01-04','prep',true)");
+ await assert.rejects(()=>db.query("insert into operations_recipe_links(line_key,recipe_id,yield_units_per_order_unit) values ('cross',$1,1)",[rb]));
+ await assert.rejects(()=>db.query("insert into operations_orders(household_id,source,source_key,label,kind) values ($1,'text','cross','Cross','catering')",[b]));
+ await assert.rejects(()=>db.query("update operations_orders set household_id=$1 where id=$2",[b,oid.id]));
+ await assert.rejects(()=>db.query("insert into operations_orders(source,source_key,label,kind) values ('text','a-order','Duplicate','catering')"));
+ await db.exec("reset role; set role authenticated; select set_config('request.jwt.claim.sub','"+ub+"',false);");
+ for(const t of tables)assert.equal((await db.query("select * from "+t)).rows.length,0,t);
+ assert.equal((await db.query("update operations_orders set label='Changed' where id=$1 returning id",[oid.id])).rows.length,0);
+ const bOrder=(await db.query("insert into operations_orders(source,source_key,label,kind) values ('text','a-order','Order B','catering') returning household_id")).rows[0];assert.equal(bOrder.household_id,b);
+ await db.exec("reset role; set role anon; select set_config('request.jwt.claim.sub','',false);");
+ for(const t of tables)await assert.rejects(()=>db.query("select * from "+t));
+ await db.exec("reset role; set role authenticated; select set_config('request.jwt.claim.sub','',false);");
+ for(const t of tables)assert.equal((await db.query("select * from "+t)).rows.length,0);
+ await db.exec('reset role');
+ console.log('PASS: exact candidate migration; 4 RLS-enabled tables; own-household write; cross-household read/write denial; cross-household recipe FK rejection; duplicate order rejection; anon denied; missing claim sees no rows.');
+ console.log((await db.query('select version()')).rows[0].version);
+}finally{await db.close()}
