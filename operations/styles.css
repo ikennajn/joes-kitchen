@@ -32,3 +32,34 @@
  #screen{padding-bottom:calc(82px + env(safe-area-inset-bottom,0px))}
  .toast{bottom:calc(76px + env(safe-area-inset-bottom,0px))}
 }
+
+/* Progressive disclosure: readable summaries, editable details only on demand. */
+.disclosure-item,.disclosure{border-bottom:1px solid var(--jk-line);min-width:0}
+.disclosure-item:last-child,.disclosure:last-child{border-bottom:0}
+.disclose-row,.disclosure>summary{display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:12px 0;width:100%;border:0;background:transparent;text-align:left;border-radius:0;color:var(--jk-text);list-style:none;cursor:pointer;min-width:0}
+.disclosure>summary::-webkit-details-marker{display:none}
+.disclose-row:hover,.disclosure>summary:hover{color:var(--jk-accent)}
+.disclose-label{flex:1;min-width:0;display:grid;gap:3px}
+.disclose-label strong{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.disclose-label small{font-size:11px;color:var(--jk-muted);font-weight:400}
+.disclose-chevron{display:grid;place-items:center;color:var(--jk-muted);flex-shrink:0}
+.disclose-row[aria-expanded=true] .disclose-chevron,.disclosure[open]>summary .disclose-chevron{transform:rotate(90deg)}
+.disclosure-body{display:grid;gap:12px;padding:11px 12px 13px;margin-bottom:11px;background:var(--jk-bg);border:1px solid var(--jk-line);border-radius:8px;min-width:0}
+.disclosure-body>.disclosure{border-color:var(--jk-line)}
+.disclosure-body .row-actions{margin-top:0}
+.disclosure-body .quiet{justify-self:start}
+.detail-meta{display:flex;gap:7px;flex-wrap:wrap;font-size:11px;color:var(--jk-muted)}
+.detail-meta span+span:before{content:'·';margin-right:7px}
+.order-items{display:grid;gap:7px;font-size:12px}
+.order-items>div{display:flex;justify-content:space-between;align-items:start;gap:10px}
+.order-items small{display:block;color:var(--jk-muted);font-size:11px}
+.stock-qty{font-size:12px;white-space:nowrap;font-weight:550}
+.stock-input{max-width:94px}
+.compact-disclosure.card{border:1px solid var(--jk-line)}
+.compact-disclosure>summary{padding:3px 0}
+.compact-disclosure[open]>summary{padding-bottom:12px}
+.compact-disclosure>.disclosure-body{margin-bottom:0}
+.form>.disclosure{border:1px solid var(--jk-line);border-radius:8px;padding:0 11px}
+.form>.disclosure>summary{padding:10px 0}
+.form>.disclosure>.disclosure-body{margin-bottom:10px}
+@media(max-width:664px){.disclose-row,.disclosure>summary{gap:7px;min-height:44px}.disclose-label small{font-size:11px}.disclosure-body{padding:10px}.stock-input{font-size:16px}.disclose-row .chip{font-size:10px;padding:4px 6px}.form input:not([type=checkbox]),.form select,.form textarea{font-size:16px}}
