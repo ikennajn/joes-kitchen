@@ -15,7 +15,10 @@ Open `/operations/index.html?demo=1` to explore the approved layout with fiction
 
 ## Database readiness and rollout
 
-The restored existing project was verified read-only for required table/column and recipe composite-key compatibility. The SQL in `operations/schema.sql` is a **candidate additive migration**, not an applied migration. Before deployment with real data, create a versioned migration from it using the Supabase CLI, test in a staging database that mirrors the existing schema, review household isolation and anonymous access, and verify migration/table grants. Do not run the candidate directly against production as a substitute for staging verification. The project is on a plan that does not support Supabase branching. A separate disposable test database is required before applying the migration to the live project. No existing tables are modified or deleted. The four Operations tables have household-scoped RLS and authenticated grants, based on the existing `current_household_id()` boundary. The proposed schema needs live migration and security tests before production activation.
+The Operations tables were applied to the existing Inventory Management project as migration `operations_v1_additive_tables` on January 1, 2027, after explicit owner approval. Supabase staging branches are unavailable on the current plan, so the exact migration was tested in a disposable PostgreSQL 17.5 instance (PGlite 0.3.14), using a minimal mirror of the relevant live schema, membership policy and household lookup function, with synthetic identities. Tests covered own-household writes, cross-household read/update denial, foreign-key isolation, duplicate-order rejection, anonymous denial and empty claims. This is a local SQL isolation test; it does not replicate the entire Supabase Auth or Data API service.
+
+After application, live metadata confirmed all four tables exist with RLS, authenticated household-specific policies and no anonymous SELECT or INSERT grants. Recipe and inventory counts remained 9 and 99 respectively; Operations order count was 0. The existing recipe and inventory tables were not modified by the migration. Real sign-in, Data API access and first Shopify import still need end-to-end verification. Keep all further development on the preview branch until that verification is complete.
+
 
 ## Shopify configuration
 
@@ -34,7 +37,7 @@ The API performs a manual refresh, not a scheduled synchronization. Future work 
 
 ## Verification
 
-Run `node --test tests/operations.test.mjs tests/operations-api.test.cjs`. These cover planning, timezone, eligibility, scaling and representative API authorization/configuration cases. The existing UI is intentionally kept separate at `/` during development. Before merging, review the preview, test login against staging, perform tenant-isolation tests, test the migration in staging, configure Shopify, validate imported order dates, review the first recipe links and verify notification previews. Never enable automatic notifications without an explicit approval and idempotency policy.
+Run `node --test tests/operations.test.mjs tests/operations-api.test.cjs`. These cover planning, timezone, eligibility, scaling and representative API authorization/configuration cases. The existing UI is intentionally kept separate at `/` during development. Before merging, review the preview, test real login and Data API access, configure Shopify, validate imported order dates, review the first recipe links and verify notification previews. The local PostgreSQL 17 tenant-isolation tests have passed. Never enable automatic notifications without an explicit approval and idempotency policy.
 
 ## Product design contract — progressive disclosure
 
