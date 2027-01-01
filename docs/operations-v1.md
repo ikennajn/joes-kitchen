@@ -24,3 +24,19 @@ The preview's Shopify endpoint is owner-authenticated and server-side only. The 
 ## Verification
 
 Run `node --test tests/operations.test.mjs tests/operations-api.test.cjs`. These cover planning, timezone, eligibility, scaling and representative API authorization/configuration cases. The existing UI is intentionally kept separate at `/` during development. Before merging, review the preview, test login against staging, perform tenant-isolation tests, test the migration in staging, configure Shopify, validate imported order dates, review the first recipe links and verify notification previews. Never enable automatic notifications without an explicit approval and idempotency policy.
+
+## Product design contract — progressive disclosure
+
+Joe’s Kitchen Operations should feel like a personal productivity app, not a dense administration dashboard.
+
+- Preserve the approved dark palette, serif page headings, compact navigation and mobile bottom tab bar. Do not introduce alternate accent colors or crowded navigation.
+- Show the outcome or next action before configuration. Keep the home view centered on the next delivery, exceptions requiring attention and upcoming bookings.
+- Use compact, scannable summaries. Open one order's details or fulfillment controls on demand; show the actual order lines inside the disclosure, not in every list row.
+- Capture the minimum information for a new booking. Hide optional notes and channel information until needed; reveal menu capture when a booking is confirmed.
+- Make recipe mapping an exception workflow, not a recurring data-entry requirement. Show the missing links and reveal the selected mapping form on demand.
+- Lead the shopping view with what to purchase and what still needs checking. Group covered items into a collapsed section, reveal inventory references and editable stock quantities per ingredient.
+- Never hide incomplete calculations, errors, missing required information, or the fact that customer messages have not been sent. Summarize these in plain language near the action they affect.
+- Reuse the existing business data and saved defaults. Only request information that cannot be calculated or retrieved reliably.
+- Ship smaller, usable steps. Do not add metrics, charts, settings, or a new tab just because the data is available.
+
+Test demo-mode disclosure rendering with `node --test tests/operations-ui.test.mjs`; verify actual appearance and interaction on a phone and desktop separately before release.
