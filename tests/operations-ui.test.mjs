@@ -1,0 +1,47 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+// Exercise demo-mode HTML rendering and delegated navigation without a real browser.
+// This checks what is disclosed by default, not visual appearance or live persistence.
+test('demo screens disclose order and fulfillment controls only on request',async()=>{
+ const nodes=new Map(),events={};
+ const previous={document:globalThis.document,location:globalThis.location,window:globalThis.window};
+ globalThis.location={search:'?demo=1'};
+ globalThis.window={scrollTo(){}};
+ globalThis.document={
+  getElementById(id){if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',hidden:false,addEventListener(){},classList:{add(){}}});return nodes.get(id)},
+  addEventListener(type,fn){events[type]=fn}
+ };
+ try{
+  await import('../operations/app.mjs');
+  const screen=nodes.get('screen'),click=dataset=>events.click({target:{closest:()=>({dataset})}});
+  assert.match(screen.innerHTML,/Good morning, Ikenna/);
+  assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
+  click({nav:'orders'});
+  assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
+  assert.doesNotMatch(screen.innerHTML,/class="order-items"/);
+  click({detail:'a'});
+  assert.match(screen.innerHTML,/data-order-details="a"/);
+  assert.match(screen.innerHTML,/Jollof Rice Plate/);
+  click({detail:'a'});
+  assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
+  click({nav:'capture'});
+  assert.match(screen.innerHTML,/<details class="disclosure" id="captureMenu">/);
+  assert.match(screen.innerHTML,/Notes &amp; source/);
+  click({nav:'production'});
+  assert.match(screen.innerHTML,/Preparation checklist/);
+  assert.match(screen.innerHTML,/<details class="disclosure"><summary>/);
+  click({nav:'shopping'});
+  assert.match(screen.innerHTML,/To buy/);
+  assert.match(screen.innerHTML,/<details class="disclosure stock-row"><summary>/);
+  assert.match(screen.innerHTML,/data-stock=/);
+  click({nav:'fulfillment'});
+  assert.doesNotMatch(screen.innerHTML,/data-status=/);
+  click({detail:'a'});
+  assert.match(screen.innerHTML,/data-status="a"/);
+  click({message:'a'});
+  assert.match(screen.innerHTML,/Message preview · not sent/);
+  click({nav:'home'});
+  assert.match(screen.innerHTML,/Needs your attention/);
+ }finally{Object.assign(globalThis,previous)}
+});
