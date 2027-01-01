@@ -6,13 +6,18 @@ export function upcomingMonday(day=localDay()){const n=new Date(day+'T12:00:00Z'
 export function deliveryForOrder(at){const day=localDay(at),mon=upcomingMonday(day);return day>addDays(mon,-4)?addDays(mon,7):mon;}
 export function cycleState(mon,day=localDay()){return {cutoff:addDays(mon,-4),closed:day>addDays(mon,-4)};}
 const normalize=v=>String(v||'').trim().toLowerCase();
+// Exclude verified non-food products and exact custom fee lines. Reward food and event dishes remain reviewable.
+export function isNonFoodLine(line){const type=normalize(line.product?.productType),tags=(line.product?.tags||[]).map(normalize),title=normalize(line.title);return type==='service'||tags.includes('_rush-fee')||tags.includes('jk-reward-token')||(!line.product&&['delivery','delivery fee','rush fee'].includes(title));}
 export function classifyLine(line){const typ=normalize(line.product?.productType),tags=(line.product?.tags||[]).map(normalize),attributes=(line.customAttributes||[]).map(x=>x.key);if(typ==='catering'||tags.includes('catering'))return 'catering';if(typ==='meal prep'||tags.includes('meal-prep')||attributes.includes('_meal_prep'))return 'meal_prep';return 'unclassified';}
 export function normalizeShopifyOrder(order){
  if(order.test||(order.tags||[]).some(t=>normalize(t)==='jk-test'))return [];
  if(order.lineItems?.pageInfo?.hasNextPage)throw new Error('An order has more than 100 lines; import requires complete line pagination.');
- const groups={};for(const line of order.lineItems?.nodes||[]){const kind=classifyLine(line),qty=Number(line.currentQuantity);if(!Number.isFinite(qty)||qty<0)throw new Error('Invalid line quantity');(groups[kind]??=[]).push({key:line.variant?.id||`line:${line.id}`,title:line.title,variant:line.variantTitle||'',quantity:qty,unit:kind==='meal_prep'?'portion':kind==='catering'?'order unit':'unknown'});}
+ const groups={};for(const line of order.lineItems?.nodes||[]){if(isNonFoodLine(line))continue;const kind=classifyLine(line),qty=Number(line.currentQuantity);if(!Number.isFinite(qty)||qty<0)throw new Error('Invalid line quantity');(groups[kind]??=[]).push({key:line.variant?.id||`line:${line.id}`,title:line.title,variant:line.variantTitle||'',quantity:qty,unit:kind==='meal_prep'?'portion':kind==='catering'?'order unit':'unknown'});}
  return Object.entries(groups).map(([kind,lines])=>{const financial=order.displayFinancialStatus,fulfillment=order.displayFulfillmentStatus;const eligible=financial==='PAID'&&fulfillment==='UNFULFILLED'&&!order.cancelledAt&&lines.some(l=>l.quantity>0);return {source:'shopify',source_key:`${order.id}:${kind}`,label:order.name,kind,source_created_at:order.createdAt,source_updated_at:order.updatedAt,source_state:order.cancelledAt?'CANCELLED':`${financial}/${fulfillment}`,source_eligible:eligible,assigned_date:kind==='meal_prep'?deliveryForOrder(order.createdAt):null,lines,confirmed:kind==='meal_prep'&&eligible};});
 }
+export function canClassify(order){return order.source!=='shopify'||String(order.source_key).endsWith(':unclassified');}
+export function unitsForKind(lines,kind){return lines.map(l=>({...l,unit:kind==='meal_prep'?'portion':kind==='catering'?'order unit':'unknown'}));}
+export function preserveClassification(previous,incoming){if(incoming.kind==='unclassified'&&canClassify(previous)&&['meal_prep','catering'].includes(previous.kind)){return {...incoming,kind:previous.kind,lines:unitsForKind(incoming.lines,previous.kind)};}return incoming;}
 export function activeDate(order){return order.date_override||order.assigned_date||null;}
 export function isPlannable(order){return !!order.confirmed&&order.source_eligible!==false&&order.kind!=='unclassified'&&!!activeDate(order)&&!['delivered','cancelled'].includes(order.workflow_status);}
 export function mealCycle(orders,mon){return orders.filter(o=>o.kind==='meal_prep'&&activeDate(o)===mon&&isPlannable(o));}
