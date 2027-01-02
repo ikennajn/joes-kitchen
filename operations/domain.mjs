@@ -217,5 +217,25 @@ export function stockCountValue(value){if(value==null||String(value).trim()===''
 // component checks remain independent since their units describe a different state.
 export function currentPlanChecks(checks,inventory){
  const refs=new Map(inventory.map(i=>[i.id,i]));
- return checks.filter(c=>{const id=String(c.ingredient_key||'').split('|')[0],inv=refs.get(id);if(!inv?.last_verified_at)return true;const verified=Date.parse(inv.last_verified_at),checked=Date.parse(c.checked_at);return !Number.isFinite(verified)||Number.isFinite(checked)&&checked>=verified;});
+ return checks.filter(c=>{const id=String(c.ingredient_key||'').split('|')[0],inv=refs.get(id);if(!inv)return true;const stamp=inv.quantity_source==='receipt_updated'?inv.updated_at:inv.last_verified_at;const verified=Date.parse(stamp),checked=Date.parse(c.checked_at);return !Number.isFinite(verified)||Number.isFinite(checked)&&checked>=verified;});
 }
+
+// OCR is untrusted. Suggest only exact unique aliases or names; require review.
+export function receiptReviewItems(items,store,inventory,aliases=[]){
+ if(!Array.isArray(items)||!items.length||items.length>150)throw new Error('No readable items, or too many items. Try a clearer receipt.');
+ return items.map(line=>{
+  const name=String(line?.name||line?.raw||'').trim().slice(0,200),raw=String(line?.raw||name).trim().slice(0,300);
+  if(!name)throw new Error('A receipt item is missing its name.');
+  const ids=[...new Set(aliases.filter(a=>normalize(a.store)===normalize(store)&&normalize(a.raw_name)===normalize(raw)&&inventory.some(i=>i.id===a.inventory_id)).map(a=>a.inventory_id))];
+  const exact=inventory.filter(i=>normalize(i.name)===normalize(name));
+  const suggestion=ids.length===1?ids[0]:ids.length===0&&exact.length===1?exact[0].id:'';
+  const quantity=line.qty==null||line.qty===''?null:Number(line.qty),price=line.price==null||line.price===''?null:Number(line.price);
+  return {name,raw,qty:Number.isFinite(quantity)&&quantity>0?quantity:null,price:Number.isFinite(price)&&price>=0?price:null,action:'decide',inventoryId:suggestion,applyPrice:false};
+ });
+}
+export function receiptLineValid(line,inventory){
+ if(line.action==='skip')return true;
+ const inv=inventory.find(i=>i.id===line.inventoryId);
+ return line.action==='match'&&!!inv&&Number(inv.pack_size??1)>0&&line.qty!==null&&line.qty!==''&&Number.isFinite(Number(line.qty))&&Number(line.qty)>0&&line.price!==null&&line.price!==''&&Number.isFinite(Number(line.price))&&Number(line.price)>=0;
+}
+export function receiptReady(lines,inventory){return Array.isArray(lines)&&lines.length>0&&lines.some(l=>l.action==='match')&&lines.every(l=>receiptLineValid(l,inventory));}
