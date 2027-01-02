@@ -174,3 +174,23 @@ export function dailySchedule(schedule,today,limit=3){
  const nextDate=future[0]?.date;
  return {due:due.length,items:(due.length?due:future.filter(t=>t.date===nextDate)).slice(0,limit),nextDate:due.length?null:nextDate||null};
 }
+
+// Inventory remains the source of reference counts, stores and par levels.
+// Package counts must never be interpreted as recipe ingredient quantities.
+const inventoryPhysicalUnits=new Set(['g','kg','mg','lb','lbs','oz','ml','l','fl oz','cup','cups','tbsp','tsp','qt','gal']);
+export function recordedStockCandidate(item,inv){
+ if(!inv||item.inventoryId!==inv.id||!inventoryPhysicalUnits.has(normalize(item.unit))||normalize(item.unit)!==normalize(inv.unit)||inv.current_qty==null||inv.current_qty===''||!Number.isFinite(Number(inv.current_qty))||Number(inv.current_qty)<0)return null;
+ return Number(inv.current_qty);
+}
+export function purchaseRows(requirements,inventory,checks,date){
+ const refs=new Map(inventory.map(i=>[i.id,i]));
+ return requirements.map((i,n)=>{const inv=refs.get(i.inventoryId),check=checks.find(c=>c.plan_date===date&&c.ingredient_key===i.key);return {i,n,inv,check,buy:shortage(i.quantity,check?.quantity),store:String(inv?.store||'').trim()||'No store assigned',candidate:recordedStockCandidate(i,inv)};});
+}
+export function groupStores(rows){
+ const grouped=new Map();
+ for(const row of rows){const store=String(row.store||'').trim()||'No store assigned';if(!grouped.has(store))grouped.set(store,[]);grouped.get(store).push(row);}
+ return [...grouped].sort(([a],[b])=>a==='No store assigned'?1:b==='No store assigned'?-1:a.localeCompare(b)).map(([store,items])=>({store,items}));
+}
+export function replenishmentCandidates(inventory){
+ return inventory.filter(i=>i.current_qty!=null&&i.current_qty!==''&&i.par_level!=null&&i.par_level!==''&&Number.isFinite(Number(i.current_qty))&&Number(i.current_qty)>=0&&Number.isFinite(Number(i.par_level))&&Number(i.par_level)>Number(i.current_qty)).map(i=>({...i,restock:nround(Number(i.par_level)-Number(i.current_qty)),store:String(i.store||'').trim()||'No store assigned'}));
+}
