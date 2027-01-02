@@ -189,6 +189,17 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/data-review-module="order_update_batch"/);
   bulk=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(bulk);
   click({voiceApply:bulk});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/All reviewed changes saved/);
+  click({voiceExample:'Monday plan'});await new Promise(r=>setTimeout(r,0));
+  assert.match(screen.innerHTML,/data-result-module="cycle-plan"/);assert.match(screen.innerHTML,/data-voice-disclosure="cycle-shopping"><summary>/);
+  assert.match(screen.innerHTML,/full active cycle/);assert.match(screen.innerHTML,/Recorded 31 lb/);
+  click({voiceExample:'what do I need to buy?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/data-voice-disclosure="cycle-shopping" open/);
+  click({voiceExample:'for this plan, I have 30 lb rice'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/data-review-module="check"/);
+  bulk=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(bulk);
+  click({voiceApply:bulk});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Saved/);assert.match(screen.innerHTML,/Return to plan/);
+  click({voiceAction:'cycle-plan'});assert.match(screen.innerHTML,/data-result-module="cycle-plan"/);assert.doesNotMatch(screen.innerHTML,/Recorded 31 lb/);
+  click({voiceAction:'close'});click({voiceAction:'open'});assert.match(screen.innerHTML,/Return to plan/);
+  click({voiceExample:'show prep schedule'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/data-voice-disclosure="cycle-prep" open/);
+  click({voiceExample:'What items are running low?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/data-result-module="low-stock"/);
   click({voiceExample:'start recipe for Demo pepper sauce'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/data-result-module="recipe-capture"/);assert.match(screen.innerHTML,/Still needed: Yield, Ingredients, Method/);
   click({voiceExample:'makes 4 portions'});await new Promise(r=>setTimeout(r,0));
   click({voiceExample:'add 2 lb bell peppers'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/bell peppers/);

@@ -28,7 +28,8 @@ const nround=n=>Math.round((n+Number.EPSILON)*10000)/10000;
 export function ingredientPlan(lines,maps,recipes,versions,ingredients){
  const needed=new Map(),unmapped=[];const rm=new Map(recipes.map(x=>[x.id,x])),vm=new Map(versions.map(x=>[x.id,x])),mm=new Map(maps.map(x=>[x.line_key,x]));
  for(const line of lines){const m=mm.get(line.key),recipe=m&&rm.get(m.recipe_id),version=recipe&&vm.get(recipe.current_version_id),factor=Number(m?.yield_units_per_order_unit),yieldQty=Number(version?.yield_quantity);const ri=ingredients.filter(x=>x.recipe_version_id===version?.id);
-  if(!m||!recipe||!version||version.status!=='published'||!(factor>0)||!(yieldQty>0)||!version.yield_unit||!ri.length){unmapped.push({...line,reason:!m?'Recipe not linked':'Published recipe or yield missing'});continue;}
+  if(!m||!recipe||!version||version.status!=='published'||!Number.isFinite(factor)||!(factor>0)||!Number.isFinite(yieldQty)||!(yieldQty>0)||!version.yield_unit||!ri.length){unmapped.push({...line,reason:!m?'Recipe not linked':'Published recipe or yield missing'});continue;}
+  if(ri.some(i=>i.quantity==null||String(i.quantity).trim()===''||!Number.isFinite(Number(i.quantity))||Number(i.quantity)<0||!Number.isFinite(Number(i.quantity)*line.quantity*factor/yieldQty)||!String(i.unit||'').trim()||!String(i.ingredient_name||'').trim())){unmapped.push({...line,reason:'Recipe ingredient amount or unit missing'});continue;}
   for(const i of ri){const qty=Number(i.quantity)*line.quantity*factor/yieldQty;if(!Number.isFinite(qty)||qty<0)continue;const key=(i.inventory_item_id||`name:${normalize(i.ingredient_name)}`)+'|'+normalize(i.unit);const row=needed.get(key)||{key,name:i.ingredient_name,unit:i.unit,inventoryId:i.inventory_item_id,quantity:0};row.quantity+=qty;needed.set(key,row);}
  }
  return {items:[...needed.values()].map(x=>({...x,quantity:nround(x.quantity)})).sort((a,b)=>a.name.localeCompare(b.name)),unmapped};
@@ -233,7 +234,7 @@ export function stockCountValue(value){if(value==null||String(value).trim()===''
 // component checks remain independent since their units describe a different state.
 export function currentPlanChecks(checks,inventory){
  const refs=new Map(inventory.map(i=>[i.id,i]));
- return checks.filter(c=>{const id=String(c.ingredient_key||'').split('|')[0],inv=refs.get(id);if(!inv)return true;const stamp=inv.quantity_source==='receipt_updated'?inv.updated_at:inv.last_verified_at;const verified=Date.parse(stamp),checked=Date.parse(c.checked_at);return !Number.isFinite(verified)||Number.isFinite(checked)&&checked>=verified;});
+ return checks.filter(c=>{const id=String(c.ingredient_key||'').split('|')[0],inv=refs.get(id);if(!inv)return true;const stamps=[Date.parse(inv.last_verified_at),Date.parse(inv.updated_at)].filter(Number.isFinite);const verified=stamps.length?Math.max(...stamps):NaN,checked=Date.parse(c.checked_at);return !Number.isFinite(verified)||Number.isFinite(checked)&&checked>=verified;});
 }
 
 // OCR is untrusted. Suggest only exact unique aliases or names; require review.

@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {demoData} from '../operations/demo.mjs';
+import {buildCyclePlan,cyclePlanResult,cyclePlanTool,localCycleCommand,isMondayDate} from '../operations/cycle-assistant.mjs';
+import {validateVoiceCommand,voiceProposal} from '../operations/voice-workflow.mjs';
+import {renderVoiceResult} from '../operations/voice-results.mjs';
+import {ingredientPlan,aggregateLines,mealCycle,currentPlanChecks} from '../operations/domain.mjs';
+const date='2027-01-04',today='2027-01-02';
+test('single plan matches the existing production and purchasing totals; never includes catering as portions',()=>{
+ const state=demoData(date);state.orders.find(o=>o.kind==='catering').assigned_date=date;
+ const before=JSON.stringify(state),d=buildCyclePlan(state,date,today);
+ assert.equal(d.orders,6);assert.equal(d.portions,27);assert.equal(d.catering,1);assert.equal(d.stock.length,0);
+ assert.ok(d.buyCount>0);assert.equal(d.shoppingComplete,true);assert.ok(d.prep.some(g=>g.date===date));assert.deepEqual(d.menu.map(l=>l.quantity).sort((a,b)=>a-b),[7,8,12]);
+ assert.equal(JSON.stringify(state),before);assert.doesNotMatch(JSON.stringify(cyclePlanTool(d)),/Private catering|sample@example/);
+ const html=renderVoiceResult(cyclePlanResult(d));assert.match(html,/data-result-module="cycle-plan"/);assert.match(html,/data-voice-disclosure="cycle-shopping"><summary>/);assert.match(html,/catering order group/);
+});
+test('unverified candidate stock is not a confirmed shortage; updated counts invalidate earlier checks',()=>{
+ const state=demoData(date);state.inventory[0].current_qty=12;state.inventory[0].updated_at='2027-01-02T15:00:00Z';
+ state.inventory[1].unit='pack';state.checks=state.checks.filter(c=>!c.ingredient_key.startsWith('chicken|'));
+ const d=buildCyclePlan(state,date,today,'stock');const rice=d.stock.find(i=>i.name==='Rice'),chicken=d.stock.find(i=>i.name==='Chicken');
+ assert.equal(rice.candidate,12);assert.equal(rice.estimate,0);assert.equal(chicken.candidate,null);assert.equal(chicken.estimate,null);
+ assert.ok(!d.toBuy.flatMap(g=>g.items).some(i=>i.name==='Rice'||i.name==='Chicken'));assert.equal(d.shoppingComplete,false);
+ assert.match(renderVoiceResult(cyclePlanResult(d)),/data-voice-disclosure="cycle-stock" open/);
+ assert.match(renderVoiceResult(cyclePlanResult(d)),/Recorded 12 lb/);
+ state.checks.push({plan_date:date,ingredient_key:'rice|lb',quantity:12,checked_at:'2027-01-02T16:00:00Z'});
+ assert.ok(!buildCyclePlan(state,date,today).stock.some(i=>i.name==='Rice'));
+});
+test('missing recipe amounts and orders not yet confirmed block a final shopping list',()=>{
+ const state=demoData(date);state.ingredients.find(i=>i.recipe_version_id==='v-jollof').quantity=null;
+ state.orders[1].confirmed=false;state.orders[2].workflow_status='ready';
+ const d=buildCyclePlan(state,date,today);
+ assert.equal(d.gaps.length,1);assert.match(d.gaps[0].reason,/amount/);assert.equal(d.reviewCount,1);assert.equal(d.underway,1);assert.equal(d.shoppingComplete,false);
+ assert.ok(d.blockers.some(x=>x.includes('full active cycle')));assert.equal(buildCyclePlan(state,'2027-01-11',today).orders,0);
+});
+test('cycle date and section strictly validated; follow-ups only use active selected date, explicit stock review distinct from counts',()=>{
+ const ctx={today,cycle:date,active:true};
+ assert.deepEqual(localCycleCommand('Look at all my orders for Monday, check what ingredients I have, tell me what I need to buy and organize my prep schedule.',ctx),{intent:'cycle_plan',section:'overview',date});
+ assert.deepEqual(localCycleCommand('Monday plan',{...ctx,active:false}),{intent:'cycle_plan',section:'overview',date});
+ assert.deepEqual(localCycleCommand('what do I need to buy?',ctx),{intent:'cycle_plan',section:'shopping',date});
+ assert.equal(localCycleCommand('what do I need to buy?',{...ctx,active:false}),null);
+ assert.equal(localCycleCommand('What items are running low?',ctx),null);
+ assert.equal(localCycleCommand('count 2 lb rice',ctx),null);
+ assert.deepEqual(localCycleCommand('For this plan, I have 2 lb rice',ctx),{intent:'stock_check',name:'rice',quantity:2,unit:'lb',date});
+ assert.deepEqual(localCycleCommand('mark task confirm delivery roster done',ctx),{intent:'task_update',name:'confirm delivery roster',completed:true});
+ assert.equal(localCycleCommand('mark order 1929 complete',ctx),null);
+ assert.ok(isMondayDate(date));assert.equal(isMondayDate('2027-02-30'),false);assert.equal(validateVoiceCommand({intent:'cycle_plan',date:'2027-01-05'}),null);
+ assert.equal(validateVoiceCommand({intent:'cycle_plan',section:'other'}),null);assert.equal(validateVoiceCommand({intent:'cycle_plan',name:'customer'}),null);
+ assert.ok(validateVoiceCommand({intent:'cycle_plan',section:'prep',date}));
+ assert.match(voiceProposal({intent:'stock_check',name:'rice',quantity:2,unit:'lb',date:'2027-01-11'},{state:demoData(date),cycle:date,shopping:[]}).message,/Open that Monday/);
+});

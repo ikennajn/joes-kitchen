@@ -16,6 +16,21 @@ export function renderVoiceResult(r,{speaker='',chevron=''}={}){
  const d=r.presentation||{},kind=d.kind||'text';
  let content='';
  switch(kind){
+ case 'cycle-plan':{
+  const open=k=>d.section===k;
+  const shopping=d.toBuy.map(g=>'<div class="store-group"><h3>'+e(g.store)+'</h3>'+g.items.map(i=>line(i.name,amount(i.quantity,i.unit),'Required '+amount(i.required,i.unit)+' · confirmed usable '+amount(i.checked,i.unit))).join('')+'</div>').join('');
+  const stock=d.stock.map(i=>line(i.name,'Need '+amount(i.required,i.unit),i.candidate==null?'No compatible recorded amount · check usable stock':'Recorded '+amount(i.candidate,i.unit)+' · '+(i.estimate>0?'estimated gap '+amount(i.estimate,i.unit):'recorded amount appears sufficient')+' · verify for this plan'));
+  const prep=d.prep.map(g=>'<h3>'+e(g.date)+'</h3>'+g.tasks.map(t=>line(t.title,t.overdue?'Overdue':'',t.detail)).join('')).join('');
+  content=note('Monday '+d.cycle+' · Meal prep')+metrics(metric('Orders',d.orders),metric('Portions',d.portions))+metrics(metric('To buy',d.buyCount),metric('Stock checks',d.stock.length),metric('Open tasks',d.taskCount))+
+   (d.blockers.length?'<div class="vr-low-row"><div class="vr-header"><strong>Needs attention</strong><span class="chip warn">'+d.blockers.length+' flags</span></div>'+d.blockers.map(note).join('')+'</div>':note(d.orders?'No current planning gaps flagged.':'No confirmed active orders for this cycle.'))+
+   disclosure('Shopping · '+d.buyCount+' shortages', (shopping||note('No confirmed shortages in mapped requirements.'))+note(d.shoppingComplete?'Based on confirmed usable stock for this cycle.':'Partial or unavailable list — resolve planning gaps before relying on it.')+'<button class="quiet" data-voice-action="shopping">Open shopping list</button>','cycle-shopping',open('shopping'))+
+   disclosure('Stock checks · '+d.stock.length, (stock.join('')||note('No unconfirmed approved ingredient checks.'))+(d.onHand.length?disclosure('Confirmed on hand · '+d.onHand.length,d.onHand.map(i=>line(i.name,amount(i.checked,i.unit),'Required '+amount(i.required,i.unit))).join(''),'cycle-covered'):'')+note('Recorded balances are suggestions, not confirmed usable stock.')+'<button class="quiet" data-voice-action="shopping">Check stock</button>','cycle-stock',open('stock'))+
+   disclosure('Prep schedule · '+d.taskCount,prep||note('No open schedule items.'),'cycle-prep',open('prep'))+
+   disclosure('What to cook · '+d.menu.length,d.menu.map(i=>line(i.name,amount(i.quantity,i.unit))).join('')||note('No planned meal prep items.'),'cycle-menu',open('menu'))+
+   (d.gaps.length||d.sharedChecks.length||d.reviewCount?disclosure('Recipe & order review',d.gaps.map(i=>line(i.name,'× '+i.quantity,i.reason)).join('')+d.sharedChecks.map(i=>line(i.name,amount(i.required,i.unit),i.reason+' · draft reference only')).join('')+(d.reviewCount?note(d.reviewCount+' order groups need confirmation or classification.'):'') ,'cycle-review',open('review')):'')+
+   note(d.note+' Based on loaded Operations records; sync orders for new Shopify bookings.');
+  break;
+ }
  case 'report':content=(d.metrics.length?metrics(...d.metrics.map(x=>metric(x.label,x.value))):'')+(d.rows.length?list(d.rows.map(x=>line(x.name,x.value,x.detail)),'report-rows',5):'')+(d.note?note(d.note):'');break;
  case 'stock':content=hero('Recorded stock',amount(d.quantity,d.unit),d.counted?'Last recorded physical count':'Not a verified current physical count')+(d.par!=null||d.store||d.verified?disclosure('Stock details',(d.par!=null?line('Par level',amount(d.par,d.unit)):'')+(d.store?line('Store',d.store):'')+(d.verified?line('Last verified',d.verified):''),'stock-details'):'')+(d.warning?note(d.warning):'');break;
  case 'low-stock':{

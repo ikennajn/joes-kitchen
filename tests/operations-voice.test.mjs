@@ -105,3 +105,28 @@ test('API enables provider noise filtering and offers true manual turn detection
   const r=res();await handler({method:'POST',headers:{authorization:'Bearer token'},body:{sdp,voiceMode:'other'}},r);assert.equal(r.code,400);
  }finally{global.fetch=old;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
 });
+test('typed and realtime planning context accepts only a valid selected Monday and a bounded section',async()=>{
+ const previous=global.fetch,key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='mock-key';
+ let providerCalls=0;
+ global.fetch=async(url,opts)=>{
+  if(url.includes('/auth/v1/user'))return {ok:true,json:async()=>({id:'plan-context-test-owner'})};
+  if(url.includes('/household_members'))return {ok:true,json:async()=>[{household_id:kitchen}]};
+  providerCalls++;
+  if(url.endsWith('/responses')){
+   const body=JSON.parse(opts.body);assert.match(body.instructions,/Active planning context: 2027-01-04/);
+   assert.ok(body.tools[0].parameters.properties.intent.enum.includes('cycle_plan'));assert.ok(body.tools[0].parameters.properties.section.enum.includes('stock'));
+   return {ok:true,json:async()=>({output:[{type:'function_call',name:'kitchen_query',arguments:JSON.stringify({intent:'cycle_plan',section:'shopping',date:'2027-01-04'})}]})};
+  }
+  assert.match(JSON.parse(opts.body.get('session')).instructions,/Active planning context: 2027-01-04/);
+  return {ok:true,text:async()=>sdp};
+ };
+ try{
+  const base={method:'POST',headers:{authorization:'Bearer session-token'}};
+  const typed={command:'What do I need to buy?',today:'2027-01-02',cycle:'2027-01-04'};
+  let r=res();await handler({...base,body:{...typed,planCycle:'2027-01-05'}},r);assert.equal(r.code,400);
+  r=res();await handler({...base,body:{...typed,planCycle:'2027-01-11'}},r);assert.equal(r.code,400);
+  r=res();await handler({...base,body:{sdp,planCycle:'2027-01-05'}},r);assert.equal(r.code,400);assert.equal(providerCalls,0);
+  r=res();await handler({...base,body:{...typed,planCycle:'2027-01-04'}},r);assert.equal(r.code,200);assert.equal(r.body.command.intent,'cycle_plan');
+  r=res();await handler({...base,body:{sdp,planCycle:'2027-01-04'}},r);assert.equal(r.code,200);assert.equal(providerCalls,2);
+ }finally{global.fetch=previous;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});

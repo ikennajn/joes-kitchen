@@ -1,12 +1,13 @@
 // Voice command validation and deterministic proposals. No I/O here.
 import * as p from './domain.mjs';
+import {cycleSections,isMondayDate} from './cycle-assistant.mjs';
 import {batchIntents,batchProposal} from './voice-batch.mjs';
 import {recipeCaptureIntents} from './recipe-capture.mjs';
 import {purchaseDraftIntents} from './purchase-batch.mjs';
 import {readIntents,writeIntents} from './assistant-extensions.mjs';
 import {orderRef,recipeChange} from './voice-insights.mjs';
-export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft','priced_purchase',...batchIntents,...recipeCaptureIntents,...purchaseDraftIntents,...readIntents,...writeIntents];
-const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version','days','price','store','changes'];
+export const voiceIntents=['cycle_plan','today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft','priced_purchase',...batchIntents,...recipeCaptureIntents,...purchaseDraftIntents,...readIntents,...writeIntents];
+const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version','days','price','store','changes','section'];
 const str=(x,max=120)=>typeof x==='string'&&!!x.trim()&&x.length<=max;
 const qty=(x,min=0)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=1000000;
 const validDate=x=>str(x,10)&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x))&&new Date(x+'T12:00:00Z').toISOString().slice(0,10)===x;
@@ -14,6 +15,11 @@ const kinds=['meal_prep','catering','unclassified'];
 const statuses=['confirmed','preparing','ready','out_for_delivery','delivered','cancelled'];
 export function validateVoiceCommand(a){
  if(!a||typeof a!=='object'||Array.isArray(a)||!voiceIntents.includes(a.intent)||Object.keys(a).some(k=>!fields.includes(k)))return null;
+ if(a.intent==='cycle_plan'){
+  if(Object.keys(a).some(k=>!['intent','section','date'].includes(k))||a.section!==undefined&&!cycleSections.includes(a.section)||a.date!==undefined&&!isMondayDate(a.date))return null;
+  return a;
+ }
+ if(a.section!==undefined)return null;
  if(batchIntents.includes(a.intent)){
   if(Object.keys(a).some(k=>!['intent','changes'].includes(k))||!Array.isArray(a.changes)||a.changes.length<2||a.changes.length>20)return null;
   for(const c of a.changes){
@@ -127,6 +133,7 @@ export function voiceProposal(raw,{state,cycle,schedule,shopping,uuid=()=>crypto
   const t=tasks[0];return {proposal:{type:'task',id:uuid(),cycle,key:t.key,previous:t.done,completed:a.completed,title:t.title,detail:t.date+' · '+(a.completed?'Mark complete':'Reopen'),summary:'Update prep checklist'},message:'Review the checklist change.'};
  }
  if(a.intent==='stock_check'){
+  if(a.date&&a.date!==cycle)return error('Open that Monday plan before recording its usable stock.');
   const rows=p.matchKitchenName(shopping,a.name,r=>r.i.name);
   if(rows.length!==1||!p.sameKitchenUnit(a.unit,rows[0].i.unit))return error('Choose one shopping ingredient in its recorded unit.');
   const r=rows[0];return {proposal:{type:'check',id:uuid(),cycle,key:r.i.key,quantity:a.quantity,unit:r.i.unit,previous:r.check?.quantity??null,title:r.i.name,detail:'Verified for '+cycle+': '+a.quantity+' '+r.i.unit,summary:'Save shopping stock check'},message:'Review the planning stock check; it does not alter inventory balances.'};
