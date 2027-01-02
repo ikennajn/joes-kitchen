@@ -56,3 +56,44 @@ export async function scanReceiptImage(db,base64){
 }
 export async function receiptPhotoUrl(db,path){if(!path||/^https?:/i.test(path))return null;return (await result(db.storage.from('receipts').createSignedUrl(path,600))).signedUrl;}
 export async function confirmReceipt(db,id,lines){return result(db.rpc('confirm_receipt_review',{p_receipt_id:id,p_review_items:lines}));}
+
+// Voice deltas use the same row-locked transaction and audit trail as existing inventory.
+export async function recordVoiceAdjustment(db,p){
+ if(!p.itemId||!Number.isFinite(p.delta)||p.delta===0||!['purchase','use','waste'].includes(p.mode)||(p.mode==='purchase')!==(p.delta>0))throw new Error('Invalid adjustment.');
+ const receipt=await result(db.rpc('apply_inventory_adjustment',{p_inventory_item_id:p.itemId,p_transaction_type:p.mode==='waste'?'waste':'manual_adjustment',p_quantity:p.delta,p_mode:'delta',p_reason:'Voice: '+p.mode,p_metadata:{source:'operations_voice',proposal_id:p.id}}));
+ if(receipt?.inventory_item_id!==p.itemId||Number(receipt.quantity_delta)!==p.delta||!receipt.transaction_id)throw new Error('Adjustment outcome could not be verified. Refresh inventory before trying again.');
+ return receipt;
+}
+export async function patchVoiceOrder(db,id,version,patch){
+ let q=db.from('operations_orders').update({...patch,updated_at:new Date().toISOString()}).eq('id',id);
+ if(version)q=q.eq('updated_at',version);
+ return result(q.select().single());
+}
+// Existing recipe tables only. Stable IDs make retries safe; incomplete versions retain
+// captured content in notes and are not displayed as completed drafts or made current.
+export async function saveVoiceRecipeDraft(db,p,household){
+ const versionId=p.id,marker='[operations_voice_pending_v1] ',finalMarker='[operations_voice_draft_v1]\n';
+ const find=(table,id)=>result(db.from(table).select('*').eq('id',id).maybeSingle());
+ let recipe=await find('recipes',p.recipeId);
+ if(!recipe&&p.isNew)recipe=await result(db.from('recipes').insert({id:p.recipeId,household_id:household,name:p.title,status:'draft'}).select().single());
+ if(!recipe||recipe.household_id!==household||recipe.name!==p.title)throw new Error('Recipe changed. Review the draft again.');
+ let version=await find('recipe_versions',versionId);
+ if(!version)version=await result(db.from('recipe_versions').insert({id:versionId,household_id:household,recipe_id:p.recipeId,version_number:p.versionNumber,status:'draft',yield_quantity:p.quantity,yield_unit:p.unit,notes:marker+JSON.stringify({ingredients:p.ingredients,steps:p.steps,notes:p.notes,processId:p.processId})}).select().single());
+ if(version.household_id!==household||version.recipe_id!==p.recipeId||version.status!=='draft')throw new Error('Recipe version changed.');
+ if(!String(version.notes).startsWith(finalMarker)){
+  if(!String(version.notes).startsWith(marker))throw new Error('Recipe draft was edited elsewhere. Review it manually.');
+  const pending=JSON.parse(version.notes.slice(marker.length));
+  if(JSON.stringify(pending)!==JSON.stringify({ingredients:p.ingredients,steps:p.steps,notes:p.notes,processId:p.processId}))throw new Error('Draft contents changed. Review it manually.');
+  const insert=async(table,rows)=>result(db.from(table).upsert(rows,{onConflict:'id',ignoreDuplicates:true}));
+  await insert('recipe_ingredients',p.ingredients.map(i=>({...i,household_id:household,recipe_version_id:versionId})));
+  await insert('recipe_processes',[{id:p.processId,household_id:household,recipe_version_id:versionId,name:'Method',position:0}]);
+  await insert('recipe_steps',p.steps.map(s=>({...s,household_id:household,recipe_version_id:versionId,process_id:p.processId})));
+  const [ings,steps]=await Promise.all([result(db.from('recipe_ingredients').select('id,ingredient_name,quantity,unit').eq('recipe_version_id',versionId)),result(db.from('recipe_steps').select('id,instruction').eq('recipe_version_id',versionId))]);
+  if(ings.length!==p.ingredients.length||steps.length!==p.steps.length||!p.ingredients.every(i=>ings.some(x=>x.id===i.id&&x.ingredient_name===i.ingredient_name&&Number(x.quantity)===i.quantity&&x.unit===i.unit))||!p.steps.every(s=>steps.some(x=>x.id===s.id&&x.instruction===s.instruction)))throw new Error('Draft is incomplete. Retry this same review card; do not create another.');
+  version=await result(db.from('recipe_versions').update({notes:finalMarker+p.notes}).eq('id',versionId).eq('status','draft').eq('updated_at',version.updated_at).select().single());
+ }
+ // A new recipe gets a current DRAFT pointer only after all children are verified.
+ // For an existing recipe the published/current pointer remains unchanged.
+ if(p.isNew&&!recipe.current_version_id)await result(db.from('recipes').update({current_version_id:versionId}).eq('id',p.recipeId).is('current_version_id',null).select().single());
+ return version;
+}
