@@ -5,7 +5,7 @@ export function client(){if(!window.supabase)throw new Error('Authentication lib
 async function result(promise){const {data,error}=await promise;if(error)throw new Error(error.message);return data;}
 // Explicitly page rather than silently using the Data API's default limit.
 async function all(db,table,columns='*',order='id'){const rows=[];for(let from=0;from<50000;from+=500){const batch=await result(db.from(table).select(columns).order(order).range(from,from+499));rows.push(...batch);if(batch.length<500)return rows;}throw new Error(`Too many ${table} records for this view. Narrow your selection.`);}
-export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location,category'),all(db,'operations_stock_checks'),all(db,'operations_tasks')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks};}
+export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location,category,pack_size,updated_at'),all(db,'operations_stock_checks'),all(db,'operations_tasks')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks};}
 export async function requireMember(db,user){const rows=await result(db.from('household_members').select('household_id,role').eq('user_id',user.id));if(rows.length!==1)throw new Error('Exactly one existing kitchen membership is required. Sign in with your Joe’s Kitchen account.');return rows[0];}
 export async function saveOrder(db,row){return result(db.from('operations_orders').insert(row).select().single());}
 export async function patchOrder(db,id,patch){return result(db.from('operations_orders').update({...patch,updated_at:new Date().toISOString()}).eq('id',id).select().single());}
@@ -32,3 +32,27 @@ export async function recordInventoryCount(db,itemId,quantity){
  if(receipt?.inventory_item_id!==itemId||Number(receipt.quantity_after)!==count||!receipt.transaction_id)throw new Error('Count result could not be verified. Refresh stock before retrying.');
  return receipt;
 }
+
+export async function receiptContext(db){
+ const [sessions,receipts,aliases]=await Promise.all([
+  result(db.from('shopping_sessions').select('id,status,started_at').eq('status','active').order('started_at',{ascending:false}).limit(2)),
+  result(db.from('session_receipts').select('id,session_id,status,photo_url,store_guess,purchase_date,total,review_items,processing_error,uploaded_at').order('uploaded_at',{ascending:false}).limit(40)),
+  all(db,'receipt_aliases','id,store,raw_name,inventory_id')
+ ]);
+ if(sessions.length>1)throw new Error('More than one shopping run is active. Resolve that before scanning.');
+ return {session:sessions[0]||null,receipts,aliases};
+}
+export async function startReceiptSession(db){return result(db.from('shopping_sessions').insert({status:'active'}).select('id,status,started_at').single());}
+export async function uploadReceiptPhoto(db,household,session,hash,blob){
+ const path=household+'/'+session+'/'+hash+'.jpg';
+ await result(db.storage.from('receipts').upload(path,blob,{upsert:false,contentType:'image/jpeg'}));return path;
+}
+export async function createReceiptDraft(db,session,path,date){return result(db.from('session_receipts').insert({session_id:session,photo_url:path,purchase_date:date,status:'draft',raw_items:[],review_items:[],item_count:0}).select().single());}
+export async function updateReceiptDraft(db,id,patch){return result(db.from('session_receipts').update(patch).eq('id',id).in('status',['draft','needs_review','failed']).select().single());}
+export async function scanReceiptImage(db,base64){
+ const {data,error}=await db.auth.getSession();if(error||!data.session)throw new Error('Sign in first.');
+ const resp=await fetch('/api/receipt-ocr',{method:'POST',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},body:JSON.stringify({image:base64,mediaType:'image/jpeg',mode:'receipt'})});
+ const payload=await resp.json().catch(()=>({}));if(!resp.ok)throw new Error(payload.error||'Receipt scanning is unavailable.');return payload;
+}
+export async function receiptPhotoUrl(db,path){if(!path||/^https?:/i.test(path))return null;return (await result(db.storage.from('receipts').createSignedUrl(path,600))).signedUrl;}
+export async function confirmReceipt(db,id,lines){return result(db.rpc('confirm_receipt_review',{p_receipt_id:id,p_review_items:lines}));}
