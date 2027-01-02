@@ -21,6 +21,15 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({voiceExample:'How much rice do I have?'});
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.match(screen.innerHTML,/data-result-module="stock"[\s\S]*Recorded stock<\/span><strong>1 lb/);
+  click({voiceExample:'What are all the items that are running low?'});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/data-result-module="low-stock"/);
+  assert.match(screen.innerHTML,/Rice[\s\S]*Below par[\s\S]*On hand<\/span><strong>1 lb[\s\S]*Target<\/span><strong>3 lb/);
+  assert.doesNotMatch(screen.innerHTML,/Dry pasta/);
+  click({voiceAction:'low-stock'});
+  assert.match(screen.innerHTML,/data-inventory-filter="low" aria-pressed="true"/);
+  assert.doesNotMatch(screen.innerHTML,/Dry pasta/);
+  click({voiceAction:'open'});
   click({voiceExample:'add 2 lb rice'});
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.match(screen.innerHTML,/Review changes/);
@@ -32,6 +41,7 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.match(screen.innerHTML,/data-result-module="stock"[\s\S]*Recorded stock<\/span><strong>3 lb/);
   click({voiceAction:'close'});
+  click({nav:'home'});
   assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
   assert.match(screen.innerHTML,/daily-plan/);
   assert.match(screen.innerHTML,/View full plan/);
