@@ -21,6 +21,16 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({voiceExample:'How much rice do I have?'});
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.match(screen.innerHTML,/Recorded stock: 1 lb/);
+  click({voiceExample:'add 2 lb rice'});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/Review changes/);
+  assert.match(screen.innerHTML,/1 → 3 lb/);
+  const approval=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(approval);
+  click({voiceApply:approval});await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/Change saved|Saved/);
+  click({voiceExample:'How much rice do I have?'});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/Recorded stock: 3 lb/);
   click({voiceAction:'close'});
   assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
   assert.match(screen.innerHTML,/daily-plan/);
