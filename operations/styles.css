@@ -122,3 +122,27 @@
 .voice-review{max-width:650px;margin-inline:auto;display:flex;flex-direction:column;gap:14px}.voice-proposal{display:grid;gap:7px;padding-top:12px;border-top:1px solid var(--jk-line);overflow-wrap:anywhere}.voice-proposal p{margin:0;line-height:1.45}.voice-proposal .row-actions{margin:3px 0 0}.voice-proposal .row-actions button{min-height:44px}.voice-proposal .disclosure summary{min-height:44px}.voice-proposal li{margin-bottom:7px}.voice-proposal ol{padding-left:20px}
 .insight-card{display:grid;gap:12px;margin-bottom:14px}.insight-card .counts{padding:8px 0}.insight-card .counts strong{font-size:27px}.insight-card .counts span{font-size:12px;line-height:1.3}.insight-note{margin:12px 0}.customer-draft{display:grid;gap:15px;max-width:650px;margin-inline:auto}.customer-draft textarea{width:100%;font-size:16px;resize:vertical;min-height:120px}.customer-draft .row-actions{margin:0}.customer-draft .row-actions button{min-height:44px}.customer-draft .customer-content{display:grid;gap:6px}
 .voice-result .quote-text{white-space:pre-wrap;overflow-wrap:anywhere}
+/* Assistant: focus on the result, with the next voice action immediately below it. */
+.voice-result,.voice-review{width:100%;min-width:0;overflow-wrap:anywhere}
+.vr-header{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.vr-header h2{min-width:0;margin:0;font-size:19px;line-height:1.3}
+.vr-read{height:44px;width:44px;flex:0 0 44px;padding:0;display:grid;place-items:center;color:var(--jk-muted);border-radius:10px}
+.vr-read svg{width:20px;height:20px}
+.voice-result h3,.voice-proposal h3{font-size:16px;margin:0;line-height:1.4}
+.vr-hero{display:grid;gap:5px;padding:15px 0 19px;border-bottom:1px solid var(--jk-line)}
+.vr-hero>span,.vr-metric>span,.vr-hero small,.vr-line small{font-size:12px;color:var(--jk-muted);line-height:1.45}
+.vr-hero>strong{font-size:clamp(25px,7vw,36px);font-weight:650;letter-spacing:-.035em;line-height:1.15;font-variant-numeric:tabular-nums}
+.vr-metrics{display:flex;flex-wrap:wrap;gap:8px}
+.vr-metric{min-width:0;flex:1 1 90px;display:flex;flex-direction:column;gap:6px;padding:12px;background:var(--jk-bg);border:1px solid var(--jk-line);border-radius:11px}
+.vr-metric strong{font-size:clamp(16px,5vw,24px);line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.vr-transition{display:flex;align-items:center;gap:8px}
+.vr-transition .vr-metric:last-child{border-color:var(--jk-accent);background:var(--jk-accent-bg)}
+.vr-transition>span{color:var(--jk-muted)}
+.vr-line{display:flex;align-items:flex-start;justify-content:space-between;gap:15px;padding:11px 0;border-bottom:1px solid var(--jk-line);font-size:14px}
+.vr-line:last-child{border-bottom:0}.vr-line>div{display:grid;gap:3px;min-width:0}.vr-line>span{flex:0 1 auto;max-width:45%;text-align:right;font-variant-numeric:tabular-nums}.vr-line strong{font-weight:550}
+.vr-note{color:var(--jk-muted);font-size:13px;line-height:1.5;margin:0}
+.voice-result .vr-note{white-space:normal}.voice-result .vr-response{white-space:pre-wrap;overflow-wrap:anywhere}
+.vr-instruction{font-size:19px;line-height:1.6}.vr-disclosure{border-top:1px solid var(--jk-line);border-radius:0}.vr-disclosure summary{min-height:44px;padding:12px 0;color:var(--jk-accent);cursor:pointer}.vr-disclosure .disclosure-body{padding:0 0 8px}
+.voice-result>.chip{align-self:flex-start}.voice-proposal{gap:12px}.voice-proposal>h3{font-size:19px}.voice-proposal .row-actions{display:flex;gap:10px}.voice-proposal .row-actions button{flex:1;min-width:0}
+.voice-control{display:grid;gap:12px}.voice-compact{gap:7px;padding:13px 16px}.voice-compact .voice-control{display:flex;align-items:center;gap:14px}.voice-compact .voice-orb{width:52px;height:52px;flex:0 0 52px;margin:0}.voice-compact .voice-orb button{width:44px;height:44px}.voice-compact .voice-orb svg{width:23px;height:23px}.voice-compact .voice-state{margin:0;text-align:left}.voice-compact .voice-service-notice{font-size:11px;text-align:left;margin:0;max-width:none}.voice-compact .voice-type summary{text-align:left}.voice-compact .voice-privacy summary{min-height:32px}
+@media(max-width:380px){.vr-metric{padding:9px;flex-basis:78px}.vr-metrics{gap:6px}.vr-line{gap:8px}.voice-result,.voice-review{padding:15px 13px}}
