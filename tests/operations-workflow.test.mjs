@@ -63,3 +63,36 @@ test('recipe persistence resumes a staged draft and never changes existing curre
  assert.match(tables.recipe_versions[0].notes,/operations_voice_draft/);assert.equal(tables.recipe_ingredients.length,1);assert.equal(tables.recipe_steps.length,1);assert.equal(tables.recipes[0].current_version_id,'v-rasta');
  assert.equal(calls.filter(x=>x[0]==='recipes'&&x[1]==='update').length,0);
 });
+
+import {businessSummary,attentionItems,recipeChange,cateringQuote,orderRef} from '../operations/voice-insights.mjs';
+import {publishVoiceRecipeDraft} from '../operations/data.mjs';
+test('insights report observed demand, never invent revenue or missing weeks',()=>{
+ const c=context();const x=businessSummary({...c,today:'2027-01-01',unmapped:3});
+ assert.equal(x.plannedPortions,27);assert.equal(x.observedWeeks,0);assert.equal(x.averagePortionsPerObservedWeek,null);assert.equal(x.financialsAvailable,false);assert.match(attentionItems(x).join(' '),/3 recipe links/);
+});
+test('recipe correction preserves all source ingredients, process metadata and original publish pointer',()=>{
+ const c=context(),v=c.state.versions.find(v=>v.id==='v-rasta');v.recipe_id='rasta';v.version_number=1;
+ c.state.recipeProcesses=[{id:'method',recipe_version_id:v.id,name:'Sauce',position:0,notes:'Stir'}];
+ c.state.recipeSteps=[{id:'step',recipe_version_id:v.id,process_id:'method',instruction:'Mix',position:0,temperature_value:160,temperature_unit:'f',expected_duration_seconds:60}];
+ const r=recipeChange({intent:'recipe_ingredient_edit',name:'Rasta pasta',ingredient:'Dry pasta',quantity:4,unit:'lb'},c).proposal;
+ assert.equal(r.ingredients.find(i=>i.ingredient_name==='Dry pasta').quantity,4);assert.equal(r.steps[0].temperature_value,160);assert.equal(r.processes[0].notes,'Stir');assert.equal(r.steps[0].process_id,r.processes[0].id);assert.equal(c.state.recipes.find(x=>x.id==='rasta').current_version_id,'v-rasta');
+ assert.equal(recipeChange({intent:'recipe_ingredient_edit',name:'Rasta pasta',ingredient:'Dry pasta',quantity:4,unit:'kg'},c).proposal,undefined);
+ assert.equal(recipeChange({intent:'recipe_publish',name:'Rasta pasta'},c).proposal,undefined);
+ v.status='draft';v.notes='[operations_voice_draft_v1]\n';
+ const publish=recipeChange({intent:'recipe_publish',name:'Rasta pasta'},c).proposal;assert.equal(publish.versionId,v.id);assert.equal(publish.expectedCurrent,v.id);
+});
+test('publication stages reviewed version then moves active pointer, retaining old version',async()=>{
+ const rows={recipes:[{id:'r',household_id:'h',current_version_id:'old',status:'published'}],recipe_versions:[{id:'old',status:'published'},{id:'v',recipe_id:'r',household_id:'h',status:'draft',notes:'[operations_voice_draft_v1]\n',updated_at:'t'}]};const log=[];
+ const db={from(table){let f=[],patch;const q={select(){return q},eq(k,v){f.push([k,v]);return q},is(k,v){f.push([k,v]);return q},update(x){patch=x;return q},async single(){const row=rows[table].find(x=>f.every(([k,v])=>x[k]===v));if(!row)return {error:{message:'stale'}};if(patch){log.push(table);Object.assign(row,patch);}return {data:{...row}};}};return q;}};
+ await publishVoiceRecipeDraft(db,{recipeId:'r',versionId:'v',expectedCurrent:'old'},'h');
+ assert.deepEqual(log,['recipe_versions','recipes']);assert.equal(rows.recipes[0].current_version_id,'v');assert.equal(rows.recipe_versions[0].status,'published');
+ await assert.rejects(()=>publishVoiceRecipeDraft(db,{recipeId:'r',versionId:'v',expectedCurrent:'old'},'h'),/changed/);
+});
+test('quote uses explicitly entered unit prices in integer cents and rejects unknown prices',()=>{
+ const a={intent:'quote_draft',items:[{name:'Jollof',unit:'full tray',quantity:2,unit_price:110.25},{name:'Chicken',unit:'tray',quantity:1,unit_price:95}]};
+ assert.ok(validateVoiceCommand(a));const q=cateringQuote(a);assert.equal(q.totalCents,31550);assert.match(q.text,/\$315.50/);assert.match(q.text,/Taxes, delivery/);assert.equal(validateVoiceCommand({...a,items:[{name:'Jollof',quantity:2,unit:'tray'}]}),null);
+});
+test('customer message proposal exposes no contact info; external order has anonymous reference',()=>{
+ const c=context();c.state.orders[0].notes='Private recipient and contact';const r=voiceProposal({intent:'customer_update',name:'DEMO-01'},c);assert.equal(r.customerOrder,'a');assert.doesNotMatch(r.message,/Private/);
+ const o={id:'12345678-0000-4000-8000-000000000000',source:'text',label:'Private customer'};assert.equal(orderRef(o),'#EXT-12345678');
+});
