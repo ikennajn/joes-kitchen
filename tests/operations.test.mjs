@@ -16,3 +16,24 @@ test('operator classification of custom Shopify groups survives resync',()=>{
  assert.equal(p.canClassify(previous),true);const row=p.preserveClassification(previous,incoming);assert.equal(row.kind,'catering');assert.equal(row.lines[0].unit,'order unit');
  assert.equal(p.canClassify({...previous,source_key:'order:meal_prep'}),false);
 });
+
+test('guide drafts match only exact meal-prep variants and never infer a catering yield',()=>{
+ const base={id:'wrap',recipe_id:'r',status:'draft',description:'Guide 2027-01-01 | Sample Wrap Plate | Regular | 3 | linear',yield_quantity:8,yield_unit:'wraps',notes:'REVIEW: Confirm tortilla.'};
+ const drafts=p.guideDrafts([base,{...base,id:'healthy',description:'Guide 2027-01-01 | Sample Wrap Plate | Healthy | 3 | linear'},{...base,id:'published',status:'published'}]);
+ assert.equal(drafts.length,2);
+ assert.equal(p.guideForLine({title:'Sample Wrap Plate',variant:'',unit:'portion'},drafts).id,'wrap');
+ assert.equal(p.guideForLine({title:'Sample Wrap Plate',variant:'Healthy',unit:'portion'},drafts).id,'healthy');
+ assert.equal(p.guideForLine({title:'Sample Wrap Plate',variant:'Large',unit:'portion'},drafts),null);
+ assert.equal(p.guideForLine({title:'Sample Wrap Plate',variant:'Regular',unit:'order unit'},drafts),null);
+ assert.equal(p.guideForLine({title:'Sample Wrap Plate',variant:'Regular',unit:'portion'},[drafts[0],drafts[0]]),null);
+ const preview=p.guidePreview(drafts[0],1,[{recipe_version_id:'wrap',ingredient_name:'Sample filling',quantity:450,unit:'g'}]);
+ assert.equal(preview.items[0].quantity,168.75);
+});
+test('guide reference batches and unresolved versions are not scaled, and drafts cannot authorize shopping calculations',()=>{
+ const base={id:'d',status:'draft',description:'Guide 2027-01-01 | Sample Rice Plate | Regular | 1 | batch',yield_quantity:20,yield_unit:'plates',notes:'REVIEW: Choose a batch.'};
+ const items=[{recipe_version_id:'d',ingredient_name:'Sample rice',quantity:12,unit:'cup'}];
+ const d=p.guideDrafts([base])[0];
+ assert.equal(p.guidePreview(d,3,items).items[0].quantity,12);
+ assert.deepEqual(p.guidePreview({...d,mode:'unresolved'},3,items).items,[]);
+ assert.equal(p.ingredientPlan([{key:'x',quantity:3}],[{line_key:'x',recipe_id:'r',yield_units_per_order_unit:1}],[{id:'r',current_version_id:'d'}],[base],items).unmapped.length,1);
+});
