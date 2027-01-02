@@ -1,11 +1,11 @@
-import {preserveClassification} from './domain.mjs';
+import {preserveClassification,stockCountValue} from './domain.mjs';
 const URL='https://tcpblqxybtcpkfsultxd.supabase.co';
 const KEY='sb_publishable_4jSNU5t3x1n6hqC4H0MRAw_ZN4v0Jub'; // Existing public client key; RLS controls all private records.
 export function client(){if(!window.supabase)throw new Error('Authentication library failed to load. Reload to retry.');return window.supabase.createClient(URL,KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}});}
 async function result(promise){const {data,error}=await promise;if(error)throw new Error(error.message);return data;}
 // Explicitly page rather than silently using the Data API's default limit.
 async function all(db,table,columns='*',order='id'){const rows=[];for(let from=0;from<50000;from+=500){const batch=await result(db.from(table).select(columns).order(order).range(from,from+499));rows.push(...batch);if(batch.length<500)return rows;}throw new Error(`Too many ${table} records for this view. Narrow your selection.`);}
-export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location'),all(db,'operations_stock_checks'),all(db,'operations_tasks')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks};}
+export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location,category'),all(db,'operations_stock_checks'),all(db,'operations_tasks')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks};}
 export async function requireMember(db,user){const rows=await result(db.from('household_members').select('household_id,role').eq('user_id',user.id));if(rows.length!==1)throw new Error('Exactly one existing kitchen membership is required. Sign in with your Joe’s Kitchen account.');return rows[0];}
 export async function saveOrder(db,row){return result(db.from('operations_orders').insert(row).select().single());}
 export async function patchOrder(db,id,patch){return result(db.from('operations_orders').update({...patch,updated_at:new Date().toISOString()}).eq('id',id).select().single());}
@@ -23,4 +23,12 @@ export async function loadCustomer(db,orderId){
  const response=await fetch('/api/operations-shopify',{method:'POST',cache:'no-store',headers:{Authorization:`Bearer ${data.session.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({action:'customer',orderId})});
  const payload=await response.json().catch(()=>({}));if(!response.ok||!payload.customer)throw new Error(payload.message||'Customer details are unavailable.');
  return payload.customer;
+}
+
+// Reuse the inventory app's audited physical-count transaction.
+export async function recordInventoryCount(db,itemId,quantity){
+ const count=stockCountValue(quantity);if(!itemId||count===null)throw new Error('Enter a valid non-negative physical count.');
+ const receipt=await result(db.rpc('apply_inventory_adjustment',{p_inventory_item_id:itemId,p_transaction_type:'physical_count',p_quantity:count,p_mode:'absolute',p_reason:'Physical count from Operations',p_metadata:{source:'operations'}}));
+ if(receipt?.inventory_item_id!==itemId||Number(receipt.quantity_after)!==count||!receipt.transaction_id)throw new Error('Count result could not be verified. Refresh stock before retrying.');
+ return receipt;
 }
