@@ -17,6 +17,8 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   const screen=nodes.get('screen'),click=dataset=>events.click({target:{closest:()=>({dataset})}});
   assert.match(screen.innerHTML,/Good morning, Ikenna/);
   assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
+  assert.match(screen.innerHTML,/daily-plan/);
+  assert.match(screen.innerHTML,/View full plan/);
   click({nav:'orders'});
   assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
   assert.doesNotMatch(screen.innerHTML,/class="order-items"/);
@@ -37,6 +39,13 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/Notes &amp; source/);
   click({nav:'production'});
   assert.match(screen.innerHTML,/Preparation checklist/);
+  assert.match(screen.innerHTML,/Meal prep order cutoff/);
+  const scheduleKey=screen.innerHTML.match(/data-task="([^"]+)"/)?.[1];
+  assert.ok(scheduleKey);
+  events.change({target:{dataset:{task:scheduleKey},checked:true}});
+  await new Promise(resolve=>queueMicrotask(resolve));
+  assert.ok(screen.innerHTML.includes('data-task="'+scheduleKey+'" checked'));
+  assert.match(screen.innerHTML,/1 of .* checked/);
   assert.match(screen.innerHTML,/<details class="disclosure"><summary>/);
   click({nav:'shopping'});
   assert.match(screen.innerHTML,/To buy/);
