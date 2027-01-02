@@ -23,6 +23,13 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({detail:'a'});
   assert.match(screen.innerHTML,/data-order-details="a"/);
   assert.match(screen.innerHTML,/Jollof Rice Plate/);
+  assert.match(screen.innerHTML,/data-customer="a" aria-expanded="false"/);
+  assert.doesNotMatch(screen.innerHTML,/sample@example.com/);
+  const panel={innerHTML:'',hidden:true,isConnected:true},attrs={'aria-expanded':'false'},customerButton={dataset:{customer:'a'},nextElementSibling:panel,getAttribute:k=>attrs[k],setAttribute:(k,v)=>attrs[k]=v};
+  events.click({target:{closest:()=>customerButton}});
+  assert.equal(panel.hidden,false);assert.match(panel.innerHTML,/sample@example.com/);
+  events.click({target:{closest:()=>customerButton}});
+  assert.equal(panel.hidden,true);assert.equal(panel.innerHTML,'');
   click({detail:'a'});
   assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
   click({nav:'capture'});
@@ -39,6 +46,7 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.doesNotMatch(screen.innerHTML,/data-status=/);
   click({detail:'a'});
   assert.match(screen.innerHTML,/data-status="a"/);
+  assert.match(screen.innerHTML,/data-customer="a" aria-expanded="false"/);
   click({message:'a'});
   assert.match(screen.innerHTML,/Message preview · not sent/);
   click({nav:'home'});
