@@ -5,7 +5,7 @@ export function client(){if(!window.supabase)throw new Error('Authentication lib
 async function result(promise){const {data,error}=await promise;if(error)throw new Error(error.message);return data;}
 // Explicitly page rather than silently using the Data API's default limit.
 async function all(db,table,columns='*',order='id'){const rows=[];for(let from=0;from<50000;from+=500){const batch=await result(db.from(table).select(columns).order(order).range(from,from+499));rows.push(...batch);if(batch.length<500)return rows;}throw new Error(`Too many ${table} records for this view. Narrow your selection.`);}
-export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location,category,pack_size,updated_at'),all(db,'operations_stock_checks'),all(db,'operations_tasks'),all(db,'recipe_steps','id,recipe_version_id,process_id,position,instruction,expected_duration_seconds,notes'),all(db,'recipe_processes','id,recipe_version_id,position,name')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses};}
+export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,measurement_dimension,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location,category,pack_size,updated_at'),all(db,'operations_stock_checks'),all(db,'operations_tasks'),all(db,'recipe_steps','id,recipe_version_id,process_id,position,instruction,expected_duration_seconds,temperature_value,temperature_unit,notes'),all(db,'recipe_processes','id,recipe_version_id,position,name,notes')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses};}
 export async function requireMember(db,user){const rows=await result(db.from('household_members').select('household_id,role').eq('user_id',user.id));if(rows.length!==1)throw new Error('Exactly one existing kitchen membership is required. Sign in with your Joe’s Kitchen account.');return rows[0];}
 export async function saveOrder(db,row){return result(db.from('operations_orders').insert(row).select().single());}
 export async function patchOrder(db,id,patch){return result(db.from('operations_orders').update({...patch,updated_at:new Date().toISOString()}).eq('id',id).select().single());}
@@ -72,22 +72,23 @@ export async function patchVoiceOrder(db,id,version,patch){
 // Existing recipe tables only. Stable IDs make retries safe; incomplete versions retain
 // captured content in notes and are not displayed as completed drafts or made current.
 export async function saveVoiceRecipeDraft(db,p,household){
+ const processes=p.processes||[{id:p.processId,name:'Method',position:0}],draftContent={ingredients:p.ingredients,steps:p.steps,notes:p.notes,processId:p.processId,...(p.processes?{processes:p.processes}:{})};
  const versionId=p.id,marker='[operations_voice_pending_v1] ',finalMarker='[operations_voice_draft_v1]\n';
  const find=(table,id)=>result(db.from(table).select('*').eq('id',id).maybeSingle());
  let recipe=await find('recipes',p.recipeId);
  if(!recipe&&p.isNew)recipe=await result(db.from('recipes').insert({id:p.recipeId,household_id:household,name:p.title,status:'draft'}).select().single());
  if(!recipe||recipe.household_id!==household||recipe.name!==p.title)throw new Error('Recipe changed. Review the draft again.');
  let version=await find('recipe_versions',versionId);
- if(!version)version=await result(db.from('recipe_versions').insert({id:versionId,household_id:household,recipe_id:p.recipeId,version_number:p.versionNumber,status:'draft',yield_quantity:p.quantity,yield_unit:p.unit,notes:marker+JSON.stringify({ingredients:p.ingredients,steps:p.steps,notes:p.notes,processId:p.processId})}).select().single());
+ if(!version)version=await result(db.from('recipe_versions').insert({id:versionId,household_id:household,recipe_id:p.recipeId,version_number:p.versionNumber,status:'draft',yield_quantity:p.quantity,yield_unit:p.unit,notes:marker+JSON.stringify(draftContent)}).select().single());
  if(version.household_id!==household||version.recipe_id!==p.recipeId||version.status!=='draft')throw new Error('Recipe version changed.');
  if(!String(version.notes).startsWith(finalMarker)){
   if(!String(version.notes).startsWith(marker))throw new Error('Recipe draft was edited elsewhere. Review it manually.');
   const pending=JSON.parse(version.notes.slice(marker.length));
-  if(JSON.stringify(pending)!==JSON.stringify({ingredients:p.ingredients,steps:p.steps,notes:p.notes,processId:p.processId}))throw new Error('Draft contents changed. Review it manually.');
+  if(JSON.stringify(pending)!==JSON.stringify(draftContent))throw new Error('Draft contents changed. Review it manually.');
   const insert=async(table,rows)=>result(db.from(table).upsert(rows,{onConflict:'id',ignoreDuplicates:true}));
   await insert('recipe_ingredients',p.ingredients.map(i=>({...i,household_id:household,recipe_version_id:versionId})));
-  await insert('recipe_processes',[{id:p.processId,household_id:household,recipe_version_id:versionId,name:'Method',position:0}]);
-  await insert('recipe_steps',p.steps.map(s=>({...s,household_id:household,recipe_version_id:versionId,process_id:p.processId})));
+  await insert('recipe_processes',processes.map(x=>({...x,household_id:household,recipe_version_id:versionId})));
+  await insert('recipe_steps',p.steps.map(s=>({...s,household_id:household,recipe_version_id:versionId,process_id:s.process_id||p.processId})));
   const [ings,steps]=await Promise.all([result(db.from('recipe_ingredients').select('id,ingredient_name,quantity,unit').eq('recipe_version_id',versionId)),result(db.from('recipe_steps').select('id,instruction').eq('recipe_version_id',versionId))]);
   if(ings.length!==p.ingredients.length||steps.length!==p.steps.length||!p.ingredients.every(i=>ings.some(x=>x.id===i.id&&x.ingredient_name===i.ingredient_name&&Number(x.quantity)===i.quantity&&x.unit===i.unit))||!p.steps.every(s=>steps.some(x=>x.id===s.id&&x.instruction===s.instruction)))throw new Error('Draft is incomplete. Retry this same review card; do not create another.');
   version=await result(db.from('recipe_versions').update({notes:finalMarker+p.notes}).eq('id',versionId).eq('status','draft').eq('updated_at',version.updated_at).select().single());
@@ -96,4 +97,18 @@ export async function saveVoiceRecipeDraft(db,p,household){
  // For an existing recipe the published/current pointer remains unchanged.
  if(p.isNew&&!recipe.current_version_id)await result(db.from('recipes').update({current_version_id:versionId}).eq('id',p.recipeId).is('current_version_id',null).select().single());
  return version;
+}
+
+// Stage publication first, then compare-and-swap the active recipe pointer. Historical
+// published versions are retained; a failed pointer update leaves an inactive version.
+export async function publishVoiceRecipeDraft(db,p,household){
+ const r=await result(db.from('recipes').select('id,household_id,current_version_id,status').eq('id',p.recipeId).single());
+ if(r.household_id!==household||r.status==='archived'||(r.current_version_id??null)!==p.expectedCurrent)throw new Error('Active recipe changed; review again.');
+ const v=await result(db.from('recipe_versions').select('id,recipe_id,household_id,status,notes,updated_at').eq('id',p.versionId).single());
+ if(v.household_id!==household||v.recipe_id!==r.id||!String(v.notes||'').startsWith('[operations_voice_draft_v1]')||!['draft','published'].includes(v.status))throw new Error('Only reviewed voice drafts can be activated.');
+ if(v.status==='draft')await result(db.from('recipe_versions').update({status:'published',published_at:new Date().toISOString()}).eq('id',v.id).eq('status','draft').eq('updated_at',v.updated_at).select().single());
+ let q=db.from('recipes').update({current_version_id:v.id,status:'published'}).eq('id',r.id).eq('status',r.status);
+ q=p.expectedCurrent?q.eq('current_version_id',p.expectedCurrent):q.is('current_version_id',null);
+ const saved=await result(q.select().single());if(saved.current_version_id!==v.id)throw new Error('Active recipe pointer not verified.');
+ return saved;
 }
