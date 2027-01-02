@@ -156,3 +156,18 @@ test('recipe library separates published amounts and guide batch references',()=
  assert.equal(p.recipeAmounts(entries.find(e=>e.id==='v'),8,items).items[0].quantity,400);
  assert.equal(p.recipeAmounts(entries.find(e=>e.id==='g'),20,items).items[0].quantity,300);
 });
+
+test('low stock report includes all below-par and zero items, separates unknown quantities and missing targets',()=>{
+ const inv=[{id:'1',name:'Rice',unit:'lb',current_qty:1,par_level:3,quantity_source:'counted',last_verified_at:'2027-01-01T12:00:00Z'},
+ {id:'2',name:'Oil',unit:'oz',current_qty:0,par_level:null},
+ {id:'3',name:'Pasta',unit:'lb',current_qty:2,par_level:2},
+ {id:'4',name:'Chicken',unit:'lb',current_qty:null,par_level:5},
+ {id:'5',name:'Onions',unit:'lb',current_qty:8,par_level:null},
+ {id:'6',name:'Eggs',unit:'ct',current_qty:2,par_level:12,quantity_source:'estimated'}];
+ const r=p.lowStockReport(inv,'2027-01-02');
+ assert.deepEqual(r.items.map(x=>x.id),['2','6','1']);assert.equal(r.out,1);assert.equal(r.unverified,2);
+ assert.equal(r.items.find(x=>x.id==='1').restock,2);assert.equal(r.items[0].restock,null);
+ assert.deepEqual(r.needsCount.map(x=>x.id),['4']);assert.deepEqual(r.noTarget.map(x=>x.id),['2','5']);
+ for(const cmd of ['What are all the items that are running low?','Show me low stock','What do I need to restock?','Anything below par?','What is out of stock?'])assert.deepEqual(p.kitchenIntent(cmd),{intent:'low_stock'});
+ assert.deepEqual(p.validKitchenIntent({intent:'low_stock'}),{intent:'low_stock'});
+});
