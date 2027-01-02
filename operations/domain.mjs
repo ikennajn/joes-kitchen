@@ -244,7 +244,7 @@ export function receiptReady(lines,inventory){return Array.isArray(lines)&&lines
 export function recipeLibrary(recipes,versions){
  const guide=guideDrafts(versions),guideIds=new Set(guide.map(v=>v.id)),components=new Set(guideComponents(versions).map(c=>c.versionId));
  const entries=recipes.map(r=>({r,v:versions.find(v=>v.id===r.current_version_id)})).filter(({v})=>v&&!guideIds.has(v.id)).map(({r,v})=>({id:v.id,recipeId:r.id,title:r.name,variant:'',version:v,mode:components.has(v.id)?'reference':v.status==='published'?'linear':'reference'}));
- const voices=versions.filter(v=>v.status==='draft'&&String(v.notes||'').startsWith('[operations_voice_draft_v1]')&&!entries.some(e=>e.id===v.id)).map(v=>({id:v.id,recipeId:v.recipe_id,title:recipes.find(r=>r.id===v.recipe_id)?.name,variant:'Voice draft · v'+v.version_number,version:v,mode:'reference'})).filter(e=>e.title);
+ const voices=versions.filter(v=>['draft','published'].includes(v.status)&&String(v.notes||'').startsWith('[operations_voice_draft_v1]')&&!entries.some(e=>e.id===v.id)).map(v=>({id:v.id,recipeId:v.recipe_id,title:recipes.find(r=>r.id===v.recipe_id)?.name,variant:(v.status==='published'?'Inactive version · v':'Voice draft · v')+v.version_number,version:v,mode:'reference'})).filter(e=>e.title);
  return [...entries,...voices,...guide.map(v=>({id:v.id,recipeId:v.recipe_id,title:v.title,variant:v.variant,version:v,mode:v.mode,guide:true}))].sort((a,b)=>a.title.localeCompare(b.title)||a.variant.localeCompare(b.variant));
 }
 export function recipeAmounts(entry,quantity,ingredients){
