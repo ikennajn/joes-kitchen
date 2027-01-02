@@ -5,7 +5,7 @@ export function client(){if(!window.supabase)throw new Error('Authentication lib
 async function result(promise){const {data,error}=await promise;if(error)throw new Error(error.message);return data;}
 // Explicitly page rather than silently using the Data API's default limit.
 async function all(db,table,columns='*',order='id'){const rows=[];for(let from=0;from<50000;from+=500){const batch=await result(db.from(table).select(columns).order(order).range(from,from+499));rows.push(...batch);if(batch.length<500)return rows;}throw new Error(`Too many ${table} records for this view. Narrow your selection.`);}
-export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,measurement_dimension,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location,category,pack_size,updated_at'),all(db,'operations_stock_checks'),all(db,'operations_tasks'),all(db,'recipe_steps','id,recipe_version_id,process_id,position,instruction,expected_duration_seconds,temperature_value,temperature_unit,notes'),all(db,'recipe_processes','id,recipe_version_id,position,name,notes')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses};}
+export async function loadData(db){const [orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses,costBases,costLinks]=await Promise.all([all(db,'operations_orders'),all(db,'operations_recipe_links'),all(db,'recipes','id,name,status,current_version_id'),all(db,'recipe_versions','id,recipe_id,status,yield_quantity,yield_unit,description,notes,version_number'),all(db,'recipe_ingredients','id,recipe_version_id,inventory_item_id,ingredient_name,quantity,unit,measurement_dimension,preparation_note,position'),all(db,'inventory','id,name,current_qty,unit,store,par_level,last_verified_at,quantity_source,storage_location,category,pack_size,price,note,updated_at'),all(db,'operations_stock_checks'),all(db,'operations_tasks'),all(db,'recipe_steps','id,recipe_version_id,process_id,position,instruction,expected_duration_seconds,temperature_value,temperature_unit,notes'),all(db,'recipe_processes','id,recipe_version_id,position,name,notes'),all(db,'operations_cost_bases'),all(db,'operations_ingredient_cost_links')]);return {orders,links,recipes,versions,ingredients,inventory,checks,tasks,recipeSteps,recipeProcesses,costBases,costLinks};}
 export async function requireMember(db,user){const rows=await result(db.from('household_members').select('household_id,role').eq('user_id',user.id));if(rows.length!==1)throw new Error('Exactly one existing kitchen membership is required. Sign in with your Joe’s Kitchen account.');return rows[0];}
 export async function saveOrder(db,row){return result(db.from('operations_orders').insert(row).select().single());}
 export async function patchOrder(db,id,patch){return result(db.from('operations_orders').update({...patch,updated_at:new Date().toISOString()}).eq('id',id).select().single());}
@@ -113,3 +113,15 @@ export async function publishVoiceRecipeDraft(db,p,household){
  const saved=await result(q.select().single());if(saved.current_version_id!==v.id)throw new Error('Active recipe pointer not verified.');
  return saved;
 }
+
+// Catalog metadata never writes stock balances or changes an existing inventory unit.
+export async function createCatalogItem(db,row,household){return result(db.from('inventory').insert({...row,household_id:household}).select().single());}
+export async function saveCatalogMetadata(db,item,fields){
+ const allowed=['name','category','store','storage_location','par_level','pack_size','price','note'];
+ if(Object.keys(fields).some(k=>!allowed.includes(k)))throw Error('Invalid catalog fields.');
+ let q=db.from('inventory').update({...fields,updated_at:new Date().toISOString()}).eq('id',item.id);
+ q=item.updated_at?q.eq('updated_at',item.updated_at):q.is('updated_at',null);
+ return result(q.select().single());
+}
+export async function saveCostBasis(db,row,household){return result(db.from('operations_cost_bases').upsert({...row,household_id:household,updated_at:new Date().toISOString()},{onConflict:'household_id,inventory_item_id'}).select().single());}
+export async function saveIngredientCostLink(db,row,household){return result(db.from('operations_ingredient_cost_links').upsert({...row,household_id:household,updated_at:new Date().toISOString()},{onConflict:'household_id,recipe_ingredient_id'}).select().single());}
