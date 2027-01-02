@@ -58,9 +58,10 @@ export async function receiptPhotoUrl(db,path){if(!path||/^https?:/i.test(path))
 export async function confirmReceipt(db,id,lines){return result(db.rpc('confirm_receipt_review',{p_receipt_id:id,p_review_items:lines}));}
 
 // Voice deltas use the same row-locked transaction and audit trail as existing inventory.
-export async function recordVoiceAdjustment(db,p){
+export async function recordVoiceAdjustment(db,p){return recordStockAdjustment(db,p,'operations_voice');}
+export async function recordStockAdjustment(db,p,source='operations_manual'){
  if(!p.itemId||!Number.isFinite(p.delta)||p.delta===0||!['purchase','use','waste'].includes(p.mode)||(p.mode==='purchase')!==(p.delta>0))throw new Error('Invalid adjustment.');
- const receipt=await result(db.rpc('apply_inventory_adjustment',{p_inventory_item_id:p.itemId,p_transaction_type:p.mode==='waste'?'waste':'manual_adjustment',p_quantity:p.delta,p_mode:'delta',p_reason:'Voice: '+p.mode,p_metadata:{source:'operations_voice',proposal_id:p.id}}));
+ const receipt=await result(db.rpc('apply_inventory_adjustment',{p_inventory_item_id:p.itemId,p_transaction_type:p.mode==='waste'?'waste':'manual_adjustment',p_quantity:p.delta,p_mode:'delta',p_reason:(source==='operations_voice'?'Voice: ':'Operations: ')+p.mode,p_metadata:{source,proposal_id:p.id}}));
  if(receipt?.inventory_item_id!==p.itemId||Number(receipt.quantity_delta)!==p.delta||!receipt.transaction_id)throw new Error('Adjustment outcome could not be verified. Refresh inventory before trying again.');
  return receipt;
 }
