@@ -165,5 +165,12 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   events.submit({target:{id:'captureForm',dataset:{},values:{kind:'meal_prep',label:'Text booking test',date:'2027-01-04',source:'text',confirmed:'on',notes:''},querySelectorAll:()=>[{querySelector:k=>({value:{'[name=dish]':'Jollof Rice Plate','[name=variant]':'Chicken','[name=quantity]':'2'}[k]})}]},preventDefault(){}});
   await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Text booking test/);assert.match(screen.innerHTML,/Meal prep/);
 
+  click({voiceAction:'open'});click({voiceExample:'I bought 25 lb rice for $40 from Costco'});await new Promise(r=>setTimeout(r,0));
+  assert.match(screen.innerHTML,/data-review-module="priced_purchase"/);assert.match(screen.innerHTML,/28 lb/);assert.match(screen.innerHTML,/\$40.00/);
+  const purchaseId=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(purchaseId);click({voiceApply:purchaseId});await new Promise(r=>setTimeout(r,0));
+  assert.match(screen.innerHTML,/Stock, purchase expense and verified ingredient cost recorded/);
+  click({voiceExample:'How much rice do I have?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Recorded stock<\/span><strong>28 lb/);
+  click({voiceExample:'Financials last 7 days'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$122.50/);
+
  }finally{Object.assign(globalThis,previous)}
 });

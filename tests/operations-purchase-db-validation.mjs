@@ -1,0 +1,56 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const {PGlite}=await import(process.argv[2]||'@electric-sql/pglite');
+const db=new PGlite();
+const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+const [a,b,ua,ub,ia,ib,member,p1,p2,p3]=[1,2,3,4,5,6,7,11,12,13].map(id);
+try{
+ await db.exec(`
+ create role anon;create role authenticated;create schema auth;create schema private;
+ create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+ grant usage on schema auth,public to anon,authenticated;
+ create table households(id uuid primary key);create table household_members(household_id uuid,user_id uuid,role text,primary key(household_id,user_id));
+ alter table household_members enable row level security;grant select on household_members to authenticated;
+ create policy self on household_members for select to authenticated using(user_id=(select auth.uid()));
+ create function public.current_household_id() returns uuid language sql stable set search_path='' as $$select household_id from public.household_members where user_id=(select auth.uid()) limit 1$$;
+ create table inventory(id uuid primary key default gen_random_uuid(),household_id uuid not null references households,unique(household_id,id),name text default 'Rice',category text default 'Other',store text default 'Other',unit text default 'lb',current_qty numeric not null default 1,par_level numeric default 0,price numeric default 0,note text default '',pack_size numeric default 1,quantity_source text default 'unverified',updated_at timestamptz default '2026-12-30T12:00Z');
+ create table recipe_ingredients(id uuid primary key,household_id uuid not null references households,unique(household_id,id));
+ create table shopping_sessions(id uuid primary key,household_id uuid not null,status text,started_at timestamptz,ended_at timestamptz,notes_summary text,total_spent numeric,actual_total numeric,item_count int,receipt_count int);
+ create table session_receipts(id uuid primary key,household_id uuid not null,session_id uuid references shopping_sessions(id),store_guess text,total numeric,purchase_date date,status text,is_manual bool,item_count int,raw_items jsonb,review_items jsonb,linked_purchase_ids jsonb,processing_error text,confirmed_at timestamptz);
+ create table purchase_log(id uuid primary key default gen_random_uuid(),household_id uuid,session_id uuid,item_id uuid,item_name text,category text,store text,unit text,qty numeric,price numeric,purchased_at timestamptz default now());
+ create table inventory_transactions(id uuid primary key default gen_random_uuid(),household_id uuid,inventory_item_id uuid,transaction_type text,quantity_delta numeric,quantity_before numeric,quantity_after numeric,unit text,source_receipt_id uuid,source_purchase_id uuid,reason text,metadata jsonb,occurred_at timestamptz);
+ create table receipt_aliases(household_id uuid,store text,raw_name text,inventory_id uuid,inventory_name text,add_config jsonb,updated_at timestamptz,unique(household_id,store,raw_name));
+ create function private.record_inventory_transaction(uuid,uuid,text,numeric,numeric,numeric,text,uuid,uuid,text,jsonb,timestamptz) returns uuid language sql as $$insert into public.inventory_transactions(household_id,inventory_item_id,transaction_type,quantity_delta,quantity_before,quantity_after,unit,source_receipt_id,source_purchase_id,reason,metadata,occurred_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) returning id$$;
+ create function update_inventory_version() returns trigger language plpgsql as $$begin new.updated_at=clock_timestamp();return new;end$$;create trigger update_version before update on inventory for each row execute function update_inventory_version();
+ do $$declare t text;begin foreach t in array array['inventory','shopping_sessions','session_receipts'] loop execute format('alter table public.%I enable row level security',t);execute format('grant select,insert,update on public.%I to authenticated',t);execute format('create policy scoped on public.%I for all to authenticated using(household_id=public.current_household_id()) with check(household_id=public.current_household_id())',t);end loop;end$$;
+ `);
+ await db.query('insert into households values($1),($2)',[a,b]);await db.query("insert into household_members values($1,$2,'owner'),($3,$4,'owner'),($1,$5,'member')",[a,ua,b,ub,member]);await db.query('insert into inventory(id,household_id) values($1,$2),($3,$4)',[ia,a,ib,b]);
+ await db.exec(await readFile(new URL('../operations/cost-schema.sql',import.meta.url),'utf8'));
+ // Read-only snapshots of the existing receipt RPC definitions, never real records.
+ if(!process.argv[3]||!process.argv[4])throw Error('Pass existing core and wrapper SQL fixtures for receipt integration.');
+ await db.exec(await readFile(process.argv[3],'utf8'));await db.exec(await readFile(process.argv[4],'utf8'));
+ await db.exec(await readFile(new URL('../operations/purchase-schema.sql',import.meta.url),'utf8'));
+ const role=async u=>db.exec("reset role;set role authenticated;select set_config('request.jwt.claim.sub','"+u+"',false)");
+ const date=(await db.query("select ((now() at time zone 'America/Los_Angeles')::date)::text as day")).rows[0].day;
+ const call=async(id,item=ia,expectedQty=1,version='2026-12-30T12:00Z',cost=null,price=40)=>db.query("select operations_record_priced_purchase($1,$2,25,'lb',$3,$4,'Costco',$5,$6,1,$7) as result",[id,item,price,date,expectedQty,version,cost]);
+ await role(member);await assert.rejects(()=>call(p1),/owner access/);
+ await role(ub);await assert.rejects(()=>call(p1),/not found/);
+ await role(ua);await assert.rejects(()=>call(p1,ia,2),/changed since review/);
+ let r=(await call(p1)).rows[0].result;assert.equal(Number(r.quantity_after),26);assert.equal(r.receipt_id,p1);
+ r=(await call(p1)).rows[0].result;assert.equal(r.already_recorded,true);
+ await assert.rejects(()=>call(p1,ia,1,'2026-12-30T12:00Z',null,41),/reference already exists/);
+ const i=(await db.query('select current_qty,updated_at::text from inventory where id=$1',[ia])).rows[0];assert.equal(Number(i.current_qty),26);
+ const basis=(await db.query('select package_quantity,package_price,updated_at::text from operations_cost_bases where inventory_item_id=$1',[ia])).rows[0];assert.equal(Number(basis.package_quantity),25);assert.equal(Number(basis.package_price),40);
+ await assert.rejects(()=>call(p2,ia,26,i.updated_at,null),/Cost basis changed/);
+ await db.exec("reset role;create function fail_cost() returns trigger language plpgsql as $$begin raise exception 'simulated cost write failure';end$$;create trigger fail_cost before update on operations_cost_bases for each row execute function fail_cost();");
+ await role(ua);await assert.rejects(()=>call(p2,ia,26,i.updated_at,basis.updated_at),/simulated cost write failure/);
+ await db.exec('reset role');
+ for(const t of ['shopping_sessions','session_receipts','purchase_log','inventory_transactions','operations_cost_bases'])assert.equal((await db.query('select count(*)::int as n from '+t)).rows[0].n,1,t);
+ assert.equal(Number((await db.query('select current_qty from inventory where id=$1',[ia])).rows[0].current_qty),26);
+ assert.equal(Number((await db.query('select total from session_receipts')).rows[0].total),40);
+ assert.equal(Number((await db.query('select quantity_delta from inventory_transactions')).rows[0].quantity_delta),25);
+ assert.equal(Number((await db.query('select current_qty from inventory where id=$1',[ib])).rows[0].current_qty),1);
+ await db.exec('drop trigger fail_cost on operations_cost_bases;set role anon');await assert.rejects(()=>call(p3),/permission denied/);
+ await role('');await assert.rejects(()=>call(p3),/owner access/);
+ console.log('PASS: atomic receipt, purchase log, inventory transaction and cost basis; rollback on late write failure; duplicate retry, stale review, unauthorized and cross-household checks. '+(await db.query('select version()')).rows[0].version);
+}finally{await db.close();}

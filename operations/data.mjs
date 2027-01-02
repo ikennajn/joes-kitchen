@@ -153,3 +153,9 @@ export async function saveVoiceCostBasis(db,row,household,previous){
  q=previous.updated_at?q.eq('updated_at',previous.updated_at):q.is('updated_at',null);
  return result(q.select().single());
 }
+
+export async function recordPricedPurchase(db,p){
+ const saved=await result(db.rpc('operations_record_priced_purchase',{p_id:p.id,p_item_id:p.itemId,p_quantity:p.quantity,p_unit:p.unit,p_total:p.total,p_date:p.date,p_store:p.store,p_expected_qty:p.before,p_expected_version:p.version,p_expected_pack:p.pack,p_expected_cost_version:p.previous?.updated_at??null}));
+ if(saved?.receipt_id!==p.id||saved?.inventory_item_id!==p.itemId||!saved.already_recorded&&(!Number.isFinite(Number(saved.quantity_after))||Math.abs(Number(saved.quantity_after)-(p.before+p.quantity))>1e-8||Number(saved.total)!==p.total))throw Error('Purchase result could not be verified.');
+ return saved;
+}
