@@ -54,3 +54,7 @@ Joe’s Kitchen Operations should feel like a personal productivity app, not a d
 - Ship smaller, usable steps. Do not add metrics, charts, settings, or a new tab just because the data is available.
 
 Test demo-mode disclosure rendering with `node --test tests/operations-ui.test.mjs`; verify actual appearance and interaction on a phone and desktop separately before release.
+
+### Level 2 customer access
+
+Bulk imports still exclude personal contact data. For Shopify orders, kitchen owners can reveal order-specific recipient name, order email, contact phone and delivery address in Orders or Fulfillment. The endpoint verifies the session, owner membership in the verified Joe’s Kitchen household, and the order's local household-scoped record before querying Shopify. Details are not written to Operations storage, local storage or logs; they are retrieved on demand with no-store responses. The recipient name comes from the shipping address, not an unrelated billing address. Missing or redacted fields are not inferred. No messages are sent and no Shopify records are changed. Live permission validation requires an authenticated owner to open a real order's details; passing mocked tests does not prove grant availability.
