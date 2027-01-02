@@ -124,3 +124,15 @@ test('physical count uses existing audited RPC with absolute quantity and reject
  await assert.rejects(recordInventoryCount(db,'a',''));assert.equal(called,0);
  await recordInventoryCount(db,'a','0');assert.equal(called,1);
 });
+test('receipt OCR suggestions require review, cannot invent pack quantity or accept unresolved lines',()=>{
+ const inv=[{id:'a',name:'Rice',pack_size:2},{id:'b',name:'Pasta',pack_size:1}];
+ const raw=[{name:'RICE',raw:'RCE',qty:2,price:4},{name:'Unknown',raw:'PASTA X',qty:null,price:null}];
+ const rows=p.receiptReviewItems(raw,'Costco',inv,[{store:'Costco',raw_name:'PASTA X',inventory_id:'b'}]);
+ assert.deepEqual(rows.map(l=>l.inventoryId),['a','b']);
+ assert.equal(p.receiptReady(rows,inv),false);
+ assert.equal(p.receiptLineValid({...rows[0],action:'match'},inv),true);
+ assert.equal(p.receiptLineValid({...rows[1],action:'match'},inv),false);
+ assert.equal(p.receiptReady([{...rows[0],action:'match'},{...rows[1],action:'skip'}],inv),true);
+ assert.equal(p.receiptReady(rows.map(l=>({...l,action:'skip'})),inv),false);
+ assert.throws(()=>p.receiptReviewItems([],'',inv));
+});
