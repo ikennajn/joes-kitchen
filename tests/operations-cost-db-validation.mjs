@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const {PGlite}=await import(process.argv[2]||'@electric-sql/pglite');
+const db=new PGlite();
+const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002',ua='00000000-0000-4000-8000-000000000003',ub='00000000-0000-4000-8000-000000000004',ia='00000000-0000-4000-8000-000000000005',ib='00000000-0000-4000-8000-000000000006',ra='00000000-0000-4000-8000-000000000007',rb='00000000-0000-4000-8000-000000000008';
+try{
+ await db.exec(`
+ create role anon;create role authenticated; create schema auth;
+ create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
+ grant usage on schema auth,public to anon,authenticated;
+ create table households(id uuid primary key);
+ create table household_members(household_id uuid references households,user_id uuid,primary key(household_id,user_id));
+ alter table household_members enable row level security;grant select on household_members to authenticated;
+ create policy self on household_members for select to authenticated using(user_id=(select auth.uid()));
+ create function public.current_household_id() returns uuid language sql stable set search_path='' as $$select household_id from public.household_members where user_id=(select auth.uid()) limit 1$$;
+ create table inventory(id uuid primary key,household_id uuid not null references households,unique(household_id,id));
+ create table recipe_ingredients(id uuid primary key,household_id uuid not null references households,unique(household_id,id));
+ insert into households values ('${a}'),('${b}');insert into household_members values ('${a}','${ua}'),('${b}','${ub}');
+ insert into inventory values ('${ia}','${a}'),('${ib}','${b}');insert into recipe_ingredients values ('${ra}','${a}'),('${rb}','${b}');
+ `);
+ await db.exec(await readFile(new URL('../operations/cost-schema.sql',import.meta.url),'utf8'));
+ const role=async u=>db.exec("reset role;set role authenticated;select set_config('request.jwt.claim.sub','"+u+"',false)");
+ await role(ua);
+ await db.query("insert into operations_cost_bases(inventory_item_id,package_quantity,package_unit,package_price) values ($1,5,'lb',10)",[ia]);
+ await db.query("insert into operations_ingredient_cost_links(recipe_ingredient_id,inventory_item_id) values ($1,$2)",[ra,ia]);
+ await assert.rejects(()=>db.query("insert into operations_cost_bases(inventory_item_id,package_quantity,package_unit,package_price) values ($1,5,'lb',10)",[ib]));
+ await assert.rejects(()=>db.query("insert into operations_ingredient_cost_links(recipe_ingredient_id,inventory_item_id) values ($1,$2)",[rb,ia]));
+ await assert.rejects(()=>db.query("update operations_ingredient_cost_links set inventory_item_id=$1",[ib]));
+ await assert.rejects(()=>db.query("update operations_cost_bases set household_id=$1",[b]));
+ await assert.rejects(()=>db.query("update operations_cost_bases set package_quantity=0"));
+ await assert.rejects(()=>db.query("update operations_cost_bases set package_unit='bag'"));
+ await assert.rejects(()=>db.query("update operations_cost_bases set package_price=-1"));
+ await assert.rejects(()=>db.query("insert into operations_cost_bases(inventory_item_id,package_quantity,package_unit,package_price) values ($1,5,'lb',10)",[ia]));
+ await role(ub);for(const t of ['operations_cost_bases','operations_ingredient_cost_links'])assert.equal((await db.query("select * from "+t)).rows.length,0);
+ assert.equal((await db.query("update operations_cost_bases set package_price=99 returning id")).rows.length,0);
+ await db.query("insert into operations_cost_bases(inventory_item_id,package_quantity,package_unit,package_price) values ($1,1,'kg',7)",[ib]);
+ await db.exec("reset role;set role anon");await assert.rejects(()=>db.query("select * from operations_cost_bases"));await assert.rejects(()=>db.query("select * from operations_ingredient_cost_links"));
+ await role('');assert.equal((await db.query("select * from operations_cost_bases")).rows.length,0);
+ await assert.rejects(()=>db.query("insert into operations_ingredient_cost_links(recipe_ingredient_id,inventory_item_id) values ($1,$2)",[ra,ia]));
+ await db.exec('reset role');
+ const version=(await db.query('select version()')).rows[0].version;
+ assert.equal((await db.query('select count(*)::int as n from inventory')).rows[0].n,2);
+ assert.equal((await db.query('select count(*)::int as n from recipe_ingredients')).rows[0].n,2);
+ console.log('Passed household isolation, invalid-unit/quantity/price, cross-household foreign key, duplicate, anonymous and null-claim checks on '+version);
+}finally{await db.close();}
