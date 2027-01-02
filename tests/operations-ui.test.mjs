@@ -35,11 +35,14 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
   assert.match(screen.innerHTML,/daily-plan/);
   assert.match(screen.innerHTML,/View full plan/);
+  click({nav:'insights'});assert.match(screen.innerHTML,/Business insights/);assert.match(screen.innerHTML,/Revenue, costs and profit margins are not connected/);
   click({nav:'orders'});
   assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
   assert.doesNotMatch(screen.innerHTML,/class="order-items"/);
   click({detail:'a'});
   assert.match(screen.innerHTML,/data-order-details="a"/);
+  click({customerDraft:'a'});assert.match(screen.innerHTML,/Customer update/);assert.match(screen.innerHTML,/Nothing is sent automatically/);assert.doesNotMatch(screen.innerHTML,/sample@example.com/);
+  click({nav:'orders'});click({detail:'a'});
   assert.match(screen.innerHTML,/Jollof Rice Plate/);
   assert.match(screen.innerHTML,/data-customer="a" aria-expanded="false"/);
   assert.doesNotMatch(screen.innerHTML,/sample@example.com/);
