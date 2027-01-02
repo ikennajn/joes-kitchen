@@ -1,7 +1,7 @@
 // Read-only Shopify order import. The Admin token stays on the server.
 const SUPABASE_URL=process.env.SUPABASE_URL||'https://tcpblqxybtcpkfsultxd.supabase.co';
 const PUBLISHABLE=process.env.SUPABASE_PUBLISHABLE_KEY||'sb_publishable_4jSNU5t3x1n6hqC4H0MRAw_ZN4v0Jub';
-async function owner(authorization){if(!authorization?.startsWith('Bearer '))return false;const headers={apikey:PUBLISHABLE,Authorization:authorization,Accept:'application/json'};const res=await fetch(`${SUPABASE_URL}/auth/v1/user`,{headers});if(!res.ok)return false;const u=await res.json();if(!u?.id)return false;const membership=await fetch(`${SUPABASE_URL}/rest/v1/household_members?select=household_id&user_id=eq.${encodeURIComponent(u.id)}&role=eq.owner`,{headers});if(!membership.ok)return false;return (await membership.json()).length===1;}
+async function owner(authorization){if(!authorization?.startsWith('Bearer '))return false;const headers={apikey:PUBLISHABLE,Authorization:authorization,Accept:'application/json'};const res=await fetch(`${SUPABASE_URL}/auth/v1/user`,{headers});if(!res.ok)return false;const u=await res.json();if(!u?.id)return false;const membership=await fetch(`${SUPABASE_URL}/rest/v1/household_members?select=household_id&user_id=eq.${encodeURIComponent(u.id)}&role=eq.owner`,{headers});if(!membership.ok)return false;const rows=await membership.json();return rows.length===1?rows[0].household_id:false;}
 // Dev Dashboard apps for the merchant's own organization exchange credentials server-side.
 let cachedToken=null;
 async function adminToken(domain){
@@ -18,6 +18,22 @@ async function adminToken(domain){
 // Smaller independent pages avoid the requested-cost limit on nested connections.
 const LINE_FIELDS='id title variantTitle currentQuantity variant{id} product{id productType tags} customAttributes{key}';
 const QUERY=`query OpsOrders($first:Int!,$after:String,$filter:String!){orders(first:$first,after:$after,sortKey:CREATED_AT,reverse:true,query:$filter){nodes{id name createdAt updatedAt test displayFinancialStatus displayFulfillmentStatus cancelledAt tags lineItems(first:15){nodes{${LINE_FIELDS}} pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}`;
+// Only the verified Joe's Kitchen household can retrieve Level 2 customer data.
+const KITCHEN_HOUSEHOLD='bfaa0845-3c7e-46d6-99e0-52a9244384ae';
+const CUSTOMER_QUERY=`query OpsCustomer($id:ID!){order(id:$id){id email phone shippingAddress{name phone address1 address2 city provinceCode zip country}}}`;
+async function customerOrderId(authorization,household,id){
+ if(household!==KITCHEN_HOUSEHOLD||typeof id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return null;
+ const query=new URLSearchParams({select:'source_key',id:'eq.'+id,household_id:'eq.'+household,source:'eq.shopify',limit:'1'});
+ const r=await fetch(SUPABASE_URL+'/rest/v1/operations_orders?'+query,{headers:{apikey:PUBLISHABLE,Authorization:authorization,Accept:'application/json'},cache:'no-store'});
+ if(!r.ok)return null;
+ const rows=await r.json(),match=rows.length===1&&/^((?:gid:\/\/shopify\/Order\/)\d+):(?:meal_prep|catering|unclassified)$/.exec(rows[0].source_key);
+ return match?match[1]:null;
+}
+const clean=v=>typeof v==='string'&&v.trim()?v.trim():null;
+function customerDetails(order){
+ const a=order.shippingAddress;
+ return {recipient:clean(a?.name),email:clean(order.email),phone:clean(order.phone)||clean(a?.phone),address:a?[clean(a.address1),clean(a.address2),[clean(a.city),clean(a.provinceCode),clean(a.zip)].filter(Boolean).join(' '),clean(a.country)].filter(Boolean):[]};
+}
 const LINE_QUERY=`query OpsOrderLines($id:ID!,$after:String!){order(id:$id){lineItems(first:50,after:$after){nodes{${LINE_FIELDS}} pageInfo{hasNextPage endCursor}}}}`;
 class ImportError extends Error {constructor(category,message){super(message);this.category=category;}}
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -87,13 +103,32 @@ module.exports=async(req,res)=>{
  res.setHeader('Cache-Control','no-store');
  if(req.method!=='POST'){res.setHeader('Allow','POST');return res.status(405).json({message:'Use POST'});}
  try{
-  if(!await owner(req.headers.authorization))return res.status(403).json({message:'Kitchen owner authentication required.'});
+  const household=await owner(req.headers.authorization);
+  if(!household)return res.status(403).json({message:'Kitchen owner authentication required.'});
+  let body=req.body||{};if(typeof body==='string'){try{body=JSON.parse(body)}catch{return res.status(400).json({message:'Invalid request.'});}}
+  const customerRequest=body?.action==='customer';
+  if(body?.action&&!customerRequest)return res.status(400).json({message:'Unknown action.'});
+  let customerId;
+  if(customerRequest){
+   customerId=await customerOrderId(req.headers.authorization,household,body.orderId);
+   if(!customerId)return res.status(404).json({message:'Shopify order not found or not accessible.'});
+  }
   const domain=process.env.SHOPIFY_SHOP_DOMAIN,version=process.env.SHOPIFY_API_VERSION;
   if(!domain||!version||!(process.env.SHOPIFY_ADMIN_ACCESS_TOKEN||(process.env.SHOPIFY_CLIENT_ID&&process.env.SHOPIFY_CLIENT_SECRET)))return res.status(503).json({message:'Shopify Admin API credentials are not configured for this deployment.'});
   if(!/^[a-z0-9][a-z0-9-]*\.myshopify\.com$/i.test(domain)||!/^20\d{2}-(01|04|07|10)$/.test(version))return res.status(503).json({message:'Shopify shop domain or API version is not valid.'});
   let token;try{token=await adminToken(domain);}catch{throw new ImportError('AUTHENTICATION','Shopify app authentication failed.');}
   const {normalizeShopifyOrder}=await import('../operations/domain.mjs');
   const request=(query,variables)=>graphql(domain,version,token,query,variables);
+  if(customerRequest){
+   try{
+    const data=await request(CUSTOMER_QUERY,{id:customerId});
+    if(!data.order||data.order.id!==customerId)return res.status(404).json({message:'Shopify order is no longer available.'});
+    return res.status(200).json({customer:customerDetails(data.order)});
+   }catch(e){
+    if(e instanceof ImportError&&e.category==='ACCESS_DENIED')return res.status(403).json({message:'Shopify has not granted access to all requested customer fields. Check Level 2 name, address, email and phone permissions.'});
+    return res.status(502).json({message:'Customer details could not be loaded. Try again.'});
+   }
+  }
   const from=new Date(Date.now()-59*86400000).toISOString(),filter=`created_at:>='${from}'`;
   let after=null,orders=[],seenOrderIds=[];
   for(let page=0;page<100;page++){
