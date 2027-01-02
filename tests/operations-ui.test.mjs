@@ -55,6 +55,14 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/Pantry &amp; supply restock/);
   assert.match(screen.innerHTML,/not added to order list/);
   assert.match(screen.innerHTML,/data-use-stock=/);
+  assert.match(screen.innerHTML,/Plan ahead/);
+  click({shoppingMode:"inventory"});
+  assert.match(screen.innerHTML,/Save physical count/);
+  assert.match(screen.innerHTML,/data-inventory-count=/);
+  click({inventoryFilter:"all"});
+  assert.match(screen.innerHTML,/Dry pasta/);
+  click({shoppingMode:"list"});
+  assert.match(screen.innerHTML,/To buy/);
   click({nav:'fulfillment'});
   assert.doesNotMatch(screen.innerHTML,/data-status=/);
   click({detail:'a'});
