@@ -31,3 +31,8 @@ test('completed spoken replies without tools become text, canceled and tool narr
  emit({type:'input_audio_buffer.speech_started'});done('3','completed',[{type:'function_call',name:'kitchen_query',call_id:'one',arguments:JSON.stringify({intent:'inventory',name:'Rice'})}]);transcript('4','Tool narration');done('4');
  emit({type:'input_audio_buffer.speech_started'});transcript('5','Follow-up');done('5');assert.deepEqual(replies,['A useful reply','Follow-up']);}finally{s.stop();}
 });
+test('low stock module includes every row and discloses gaps without implying verified quantities',()=>{
+ const items=Array.from({length:10},(_,i)=>({name:'Stock '+i,onHand:i?1:0,target:3,unit:'lb',restock:i?2:3,counted:i>0}));
+ const s=render('low-stock',{items,out:1,unverified:1,total:12,needsCount:[{name:'Unknown',onHand:null,unit:'lb'}],noTarget:[{name:'No target',onHand:7,unit:'lb'}]},'low-stock');
+ assert.match(s,/Low stock<\/span><strong>10/);assert.match(s,/Out of stock<\/span><strong>1/);assert.match(s,/Show 5 more/);assert.match(s,/Stock 9/);assert.match(s,/Inventory gaps/);assert.match(s,/Count needs verification/);assert.match(s,/data-voice-action="low-stock"/);
+});
