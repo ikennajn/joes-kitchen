@@ -108,3 +108,19 @@ test('purchasing groups by linked preferred store and never deducts package coun
  assert.equal(p.recordedStockCandidate(req[1],{...inv[1],unit:'l'}),null);
  assert.equal(p.purchaseRows(req,inv,[{plan_date:'2027-01-11',ingredient_key:'b|ml',quantity:400}],'2027-01-04')[1].buy,null);
 });
+test('historical demand excludes active orders, refunds and unknown weeks',()=>{
+ const base={kind:'meal_prep',source:'shopify',source_state:'PAID/FULFILLED',source_eligible:false,confirmed:false,workflow_status:'confirmed',lines:[{key:'a',title:'Rice',unit:'portion',quantity:3}]};
+ const rows=[{...base,id:'1',assigned_date:'2026-12-07'},{...base,id:'2',assigned_date:'2026-12-21',lines:[{...base.lines[0],quantity:5}]},{...base,id:'3',assigned_date:'2027-01-04'},{...base,id:'4',assigned_date:'2026-12-14',source_state:'REFUNDED/FULFILLED'},{...base,id:'5',assigned_date:'2026-12-28',workflow_status:'cancelled'}];
+ const h=p.demandHistory(rows,'2027-01-01');assert.equal(h.observedWeeks,2);assert.equal(h.orderCount,2);assert.equal(h.recurring[0].weeklyAverage,4);
+ assert.equal(p.demandHistory([],'2027-01-01').rows.length,0);
+});
+test('new inventory counts invalidate older ingredient checks without changing prepared stock',()=>{
+ const checks=[{ingredient_key:'a|g',checked_at:'2027-01-01T10:00:00Z'},{ingredient_key:'a|lb',checked_at:'2027-01-01T13:00:00Z'},{ingredient_key:'guide-prep:goat|g'}];
+ assert.deepEqual(p.currentPlanChecks(checks,[{id:'a',last_verified_at:'2027-01-01T12:00:00Z'}]),checks.slice(1));
+ assert.equal(p.stockCountValue(''),null);assert.equal(p.stockCountValue('-1'),null);assert.equal(p.stockCountValue('0'),0);
+});
+test('physical count uses existing audited RPC with absolute quantity and rejects invalid inputs',async()=>{
+ const {recordInventoryCount}=await import('../operations/data.mjs');let called=0;const db={rpc:async(name,args)=>{called++;assert.equal(name,'apply_inventory_adjustment');assert.equal(args.p_transaction_type,'physical_count');assert.equal(args.p_mode,'absolute');assert.equal(args.p_quantity,0);return {data:{inventory_item_id:'a',transaction_id:'tx',quantity_after:0},error:null};}};
+ await assert.rejects(recordInventoryCount(db,'a',''));assert.equal(called,0);
+ await recordInventoryCount(db,'a','0');assert.equal(called,1);
+});
