@@ -25,3 +25,18 @@ test('forecast needs two observed weeks and averages across all observed cycles;
  const h=demandOutlook(state,today);assert.equal(h.baseline.find(x=>x.key==='jollof').quantity,2.5);assert.equal(h.baseline.find(x=>x.key==='rasta').quantity,3.5);assert.ok(h.forecast.items.length);
  const catering=state.orders.find(x=>x.kind==='catering');state.cateringQuotes=[{order_id:catering.id,order_signature:quoteSignature(catering),snapshot:{foodComplete:true,revenue:25000}}];assert.equal(quotePipeline(state,today).known,25000);catering.lines[0].quantity++;assert.equal(quotePipeline(state,today).priced,0);
 });
+
+test('dashboard shows real metrics and charts before opening detail disclosures',async()=>{
+ const {renderBusinessInsights}=await import('../operations/business-ui.mjs');
+ const state=demoData('2027-01-04'),snapshot=paymentSnapshot([order('1','100',[line('Meal Prep')]),order('2','-15',[line('Catering','catering')])],'USD',today);
+ const receipt=[{id:'1',purchase_date:'2027-01-01',status:'confirmed',store_guess:'Sample shop',total:12.5}];
+ const html=renderBusinessInsights(state,today,7,snapshot,receipt,{},true);
+ assert.match(html,/bi-kpi-grid[\s\S]*Shopify net payments<\/span><strong>\$85.00/);
+ assert.match(html,/Recorded purchases<\/span><strong>\$12.50/);
+ assert.match(html,/class="bi-chart" role="img" aria-label="Daily net payments/);
+ assert.match(html,/class="bi-mix" role="img" aria-label="Meal prep: 1 orders, Catering: 1 orders/);
+ assert.match(html,/Payment trend/);assert.match(html,/Purchase trend/);assert.match(html,/Menu performance/);assert.match(html,/Sample data/);
+ assert.doesNotMatch(html,/<details[^>]*\bopen\b/);
+ const unavailable=renderBusinessInsights(state,today,30,null,null,{paymentError:'Access unavailable'},false);
+ assert.match(unavailable,/Shopify net payments<\/span><strong>—/);assert.match(unavailable,/Access unavailable/);assert.doesNotMatch(unavailable,/class="bi-chart" role="img"/);
+});
