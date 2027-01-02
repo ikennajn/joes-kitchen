@@ -194,3 +194,28 @@ export function groupStores(rows){
 export function replenishmentCandidates(inventory){
  return inventory.filter(i=>i.current_qty!=null&&i.current_qty!==''&&i.par_level!=null&&i.par_level!==''&&Number.isFinite(Number(i.current_qty))&&Number(i.current_qty)>=0&&Number.isFinite(Number(i.par_level))&&Number(i.par_level)>Number(i.current_qty)).map(i=>({...i,restock:nround(Number(i.par_level)-Number(i.current_qty)),store:String(i.store||'').trim()||'No store assigned'}));
 }
+
+// Missing delivery weeks are unknown, not zero demand.
+export function demandHistory(orders,referenceDay,windowWeeks=8){
+ const end=upcomingMonday(referenceDay),start=addDays(end,-windowWeeks*7),weeks=new Set(),dishes=new Map(),seen=new Set();let orderCount=0;
+ for(const o of orders){
+  const date=activeDate(o),identity=o.source_key||o.id;
+  if(!identity||seen.has(identity)||o.kind!=='meal_prep'||!date||date<start||date>=end||date>=referenceDay||upcomingMonday(date)!==date||o.workflow_status==='cancelled')continue;
+  const historical=o.source==='shopify'?o.source_state==='PAID/FULFILLED'||o.source_state==='PAID/UNFULFILLED'&&o.workflow_status==='delivered'&&o.confirmed&&o.source_eligible!==false:o.workflow_status==='delivered'&&o.confirmed&&o.source_eligible!==false;
+  if(!historical)continue;
+  const lines=(o.lines||[]).filter(l=>l.unit==='portion'&&l.key&&Number.isFinite(Number(l.quantity))&&Number(l.quantity)>0);
+  if(!lines.length)continue;
+  seen.add(identity);weeks.add(date);orderCount++;
+  for(const l of lines){const d=dishes.get(l.key)||{key:l.key,title:l.title,variant:l.variant||'',total:0,weeks:new Set()};d.total+=Number(l.quantity);d.weeks.add(date);dishes.set(l.key,d);}
+ }
+ const rows=[...dishes.values()].map(d=>({...d,weeks:d.weeks.size,weeklyAverage:nround(d.total/weeks.size)})).sort((a,b)=>b.weeks-a.weeks||b.total-a.total||a.title.localeCompare(b.title));
+ return {start,end,observedWeeks:weeks.size,windowWeeks,orderCount,rows,recurring:rows.filter(d=>d.weeks>=2)};
+}
+export function stockCountValue(value){if(value==null||String(value).trim()==='')return null;const n=Number(value);return Number.isFinite(n)&&n>=0?n:null;}
+
+// A subsequent physical count invalidates earlier linked plan checks. Prepared
+// component checks remain independent since their units describe a different state.
+export function currentPlanChecks(checks,inventory){
+ const refs=new Map(inventory.map(i=>[i.id,i]));
+ return checks.filter(c=>{const id=String(c.ingredient_key||'').split('|')[0],inv=refs.get(id);if(!inv?.last_verified_at)return true;const verified=Date.parse(inv.last_verified_at),checked=Date.parse(c.checked_at);return !Number.isFinite(verified)||Number.isFinite(checked)&&checked>=verified;});
+}
