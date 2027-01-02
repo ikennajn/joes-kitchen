@@ -1,7 +1,8 @@
 // Voice command validation and deterministic proposals. No I/O here.
 import * as p from './domain.mjs';
-export const voiceIntents=['today','shopping','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft'];
-const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed'];
+import {orderRef,recipeChange} from './voice-insights.mjs';
+export const voiceIntents=['today','shopping','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft'];
+const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version'];
 const str=(x,max=120)=>typeof x==='string'&&!!x.trim()&&x.length<=max;
 const qty=(x,min=0)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=1000000;
 const validDate=x=>str(x,10)&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x))&&new Date(x+'T12:00:00Z').toISOString().slice(0,10)===x;
@@ -9,7 +10,7 @@ const kinds=['meal_prep','catering','unclassified'];
 const statuses=['confirmed','preparing','ready','out_for_delivery','delivered','cancelled'];
 export function validateVoiceCommand(a){
  if(!a||typeof a!=='object'||Array.isArray(a)||!voiceIntents.includes(a.intent)||Object.keys(a).some(k=>!fields.includes(k)))return null;
- for(const [k,max] of [['name',120],['unit',30],['notes',4000]])if(a[k]!=null&&!str(a[k],max))return null;
+ for(const [k,max] of [['name',120],['unit',30],['notes',4000],['ingredient',120],['instruction',1200]])if(a[k]!=null&&!str(a[k],max))return null;
  if(a.quantity!=null&&!qty(a.quantity))return null;
  if(a.date!=null&&!validDate(a.date))return null;
  if(a.status!=null&&!statuses.includes(a.status))return null;
@@ -19,10 +20,17 @@ export function validateVoiceCommand(a){
  if(a.intent==='inventory_adjust'&&(!str(a.name)||!str(a.unit,30)||!qty(a.quantity,0.000001)||!['purchase','use','waste'].includes(a.mode)))return null;
  if(a.intent==='stock_check'&&(!str(a.name)||!str(a.unit,30)||!qty(a.quantity)))return null;
  if(a.intent==='task_update'&&(!str(a.name)||typeof a.completed!=='boolean'))return null;
- if(['order_lookup','order_update'].includes(a.intent)&&(!str(a.name,40)||!/^#?(?:\d+|DEMO-\d+)$/i.test(a.name)))return null;
+ if(['order_lookup','order_update','customer_update'].includes(a.intent)&&(!str(a.name,40)||!/^#?(?:\d+|DEMO-\d+|EXT-[0-9a-f]{8})$/i.test(a.name)))return null;
+ if(a.version!=null&&(!Number.isInteger(a.version)||a.version<1||a.version>1000000))return null;
+ if(a.intent==='recipe_ingredient_edit'&&(!str(a.name)||!str(a.ingredient)||!str(a.unit,30)||!qty(a.quantity,0.000001)))return null;
+ if(a.intent==='recipe_step_edit'&&(!str(a.name)||!str(a.instruction,1200)||!Number.isInteger(a.step)||a.step<1||a.step>200))return null;
+ if(a.intent==='recipe_publish'&&!str(a.name))return null;
  if(a.intent==='order_update'&&a.status==null&&a.date==null&&a.kind==null&&a.confirmed==null)return null;
  if(['recipe_draft','order_create'].includes(a.intent)){
   if(!Array.isArray(a.items)||!a.items.length||a.items.length>50||a.items.some(i=>!i||typeof i!=='object'||Array.isArray(i)||Object.keys(i).some(k=>!['name','quantity','unit'].includes(k))||!str(i.name)||!qty(i.quantity,0.000001)||!str(i.unit,30)))return null;
+ }
+ if(a.intent==='quote_draft'){
+  if(!Array.isArray(a.items)||!a.items.length||a.items.length>30||a.items.some(i=>!i||typeof i!=='object'||Array.isArray(i)||Object.keys(i).some(k=>!['name','quantity','unit','unit_price'].includes(k))||!str(i.name)||!Number.isInteger(i.quantity)||!qty(i.quantity,1)||!str(i.unit,30)||!qty(i.unit_price)||Math.abs(i.unit_price*100-Math.round(i.unit_price*100))>0.000001))return null;
  }
  if(a.intent==='order_create'&&(!validDate(a.date)||!['meal_prep','catering'].includes(a.kind)||!['text','phone','other'].includes(a.source)||typeof a.confirmed!=='boolean'||a.items.some(i=>!Number.isInteger(i.quantity))||a.name!=null||a.notes!=null))return null;
  if(a.intent==='recipe_draft'&&(!str(a.name)||!qty(a.quantity,0.000001)||!str(a.unit,30)||!Array.isArray(a.steps)||!a.steps.length||a.steps.length>60||a.steps.some(s=>!str(s,1200))))return null;
@@ -31,7 +39,7 @@ export function validateVoiceCommand(a){
 const exact=(s)=>String(s||'').trim().toLowerCase();
 const moneyless=n=>Number(n).toLocaleString('en-US',{maximumFractionDigits:6});
 const error=message=>({message});
-const orderNumber=o=>/^#(?:\d+|DEMO-\d+)$/i.test(o.label)?o.label:null;
+const orderNumber=orderRef;
 const snap=o=>JSON.stringify([o.updated_at??null,o.kind,o.confirmed,o.workflow_status,p.activeDate(o),o.source_eligible, o.lines]);
 export function voiceProposal(raw,{state,cycle,schedule,shopping,uuid=()=>crypto.randomUUID()}){
  const a=validateVoiceCommand(raw);if(!a)return error('Incomplete or invalid request. Ask for the missing details.');
@@ -42,10 +50,12 @@ export function voiceProposal(raw,{state,cycle,schedule,shopping,uuid=()=>crypto
   if(i.current_qty==null||!Number.isFinite(before)||before+delta<0)return error('Recorded balance is unknown or insufficient. Ask for a physical count first.');
   return {proposal:{type:'inventory',id:uuid(),itemId:i.id,unit:i.unit,before,delta,mode:a.mode,version:i.updated_at??null,title:i.name,detail:moneyless(before)+' → '+moneyless(before+delta)+' '+i.unit,summary:a.mode==='purchase'?'Record purchase':a.mode==='waste'?'Record waste':'Record usage'},message:'Review the '+a.mode+' adjustment on screen. Nothing saved.'};
  }
- if(['order_lookup','order_update'].includes(a.intent)){
-  const matches=state.orders.filter(o=>orderNumber(o)&&exact(o.label.replace(/^#/,''))===exact(a.name.replace(/^#/,''))&&(!a.kind||o.kind===a.kind||p.canClassify(o)&&a.intent==='order_update'));
+ if(['recipe_ingredient_edit','recipe_step_edit','recipe_publish'].includes(a.intent))return recipeChange(a,{state,uuid});
+ if(['order_lookup','order_update','customer_update'].includes(a.intent)){
+  const matches=state.orders.filter(o=>orderNumber(o)&&exact(orderNumber(o).replace(/^#/,''))===exact(a.name.replace(/^#/,''))&&(!a.kind||o.kind===a.kind||p.canClassify(o)&&a.intent==='order_update'));
   if(matches.length!==1)return error(matches.length?'Order is split into multiple groups. Specify meal prep or catering.':'Order number not found.');
   const o=matches[0],label=orderNumber(o);
+  if(a.intent==='customer_update')return {message:'Customer update prepared for review on screen. No message sent.',customerOrder:o.id};
   if(a.intent==='order_lookup')return {message:label+' · '+o.kind+' · '+(p.activeDate(o)||'date needed')+' · '+o.workflow_status+' · '+(o.confirmed?'confirmed':'not confirmed'),openOrder:o.id};
   if(o.source_eligible===false)return error('This order is excluded by its source. Review it manually.');
   const patch={};
