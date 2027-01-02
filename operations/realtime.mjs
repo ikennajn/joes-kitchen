@@ -7,7 +7,7 @@ export function parseTool(item){
  try{return validateVoiceCommand(JSON.parse(item.arguments));}catch{return null;}
 }
 export class KitchenRealtime{
- constructor({connect,query,status,ended,env=globalThis}){Object.assign(this,{connect,query,status,ended,env});this.closed=false;this.seen=new Set();this.calls=0;}
+ constructor({connect,query,status,ended,reply,env=globalThis}){Object.assign(this,{connect,query,status,ended,reply,env});this.closed=false;this.seen=new Set();this.calls=0;this.transcripts=new Map();this.responded=new Set();this.toolTurn=false;}
  async start(){
   this.status('Connecting…');this.deadline=setTimeout(()=>this.stop('Five-minute session ended. Tap to continue.'),SESSION_MS);
   try{
@@ -34,25 +34,35 @@ export class KitchenRealtime{
  resumeAudio(){this.audio?.play().then(()=>this.status('Listening…')).catch(()=>this.status('Audio paused. Tap Enable sound.'));}
  event(raw){
   let e;try{e=JSON.parse(raw);}catch{return;}
-  if(e.type==='input_audio_buffer.speech_started'){this.touch();this.status('Listening…');}
+  if(e.type==='input_audio_buffer.speech_started'){this.toolTurn=false;this.touch();this.status('Listening…');}
   if(e.type==='input_audio_buffer.speech_stopped'){this.touch();this.status('Thinking…');}
   if(e.type==='output_audio_buffer.started'){this.touch();this.status('Speaking…');}
   if(e.type==='output_audio_buffer.stopped'){this.touch();this.status('Listening…');}
   if(e.type==='error'){this.stop('Voice service returned an error. Tap to retry or type a command.');return;}
+  if(e.type==='response.output_audio_transcript.done'&&typeof e.response_id==='string'&&typeof e.transcript==='string'){
+   if(this.transcripts.size<20){const chunks=this.transcripts.get(e.response_id)||new Map();chunks.set(String(e.item_id)+':'+e.content_index,e.transcript.slice(0,6000));this.transcripts.set(e.response_id,chunks);}return;
+  }
   if(e.type!=='response.done')return;
+  const id=e.response?.id,chunks=this.transcripts.get(id);this.transcripts.delete(id);
+  if(id&&this.responded.has(id))return;
+  if(id){this.responded.add(id);if(this.responded.size>100)this.responded.delete(this.responded.values().next().value);}
   this.touch();
   if(e.response?.status==='failed'){this.stop('Voice response failed. Try again or type a command.');return;}
   if(e.response?.status!=='completed')return;
   let sent=false;
   for(const item of e.response.output||[]){
    if(item.type!=='function_call'||typeof item.call_id!=='string'||this.seen.has(item.call_id))continue;
-   this.seen.add(item.call_id);
+   this.toolTurn=true;this.seen.add(item.call_id);
    if(++this.calls>20){this.stop('Session limit reached. Tap to continue.');return;}
    const args=parseTool(item);let output={message:'Unsupported request. Ask again.'};
    if(args){try{output=this.query(args);}catch{output={message:'Kitchen information unavailable. Do not guess.'};}}
    this.send({type:'conversation.item.create',item:{type:'function_call_output',call_id:item.call_id,output:JSON.stringify(output)}});sent=true;
   }
-  if(sent)this.send({type:'response.create'});else this.status('Listening…');
+  if(sent)this.send({type:'response.create'});else{
+   const spoken=[...(chunks?.values()||[])].join('\n').trim();
+   if(spoken&&!this.toolTurn)this.reply?.(spoken.slice(0,6000));
+   this.status('Listening…');
+  }
  }
  stop(message=''){
   if(this.closed)return;this.closed=true;clearTimeout(this.deadline);clearTimeout(this.idle);clearTimeout(this.connectTimer);
