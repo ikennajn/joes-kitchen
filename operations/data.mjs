@@ -16,3 +16,11 @@ export async function syncShopify(db,householdId,current){const {data,error}=awa
  for(const row of rows){const old=existing.get(row.source_key);if(old){const {confirmed,...owned}=preserveClassification(old,row);await patchOrder(db,old.id,owned);updates++;}else{await saveOrder(db,{...row,household_id:householdId});inserts++;}}
  for(const old of current){if(old.source==='shopify'&&seen.has(old.source_key.slice(0,old.source_key.lastIndexOf(':')))&&!incoming.has(old.source_key)){await patchOrder(db,old.id,{source_eligible:false,source_state:'REMOVED_OR_EXCLUDED'});updates++;}}
  return {inserts,updates};}
+
+// Fetch only when the owner opens the customer panel; never save these details to local storage or Supabase.
+export async function loadCustomer(db,orderId){
+ const {data,error}=await db.auth.getSession();if(error||!data.session)throw new Error('Sign in first.');
+ const response=await fetch('/api/operations-shopify',{method:'POST',cache:'no-store',headers:{Authorization:`Bearer ${data.session.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({action:'customer',orderId})});
+ const payload=await response.json().catch(()=>({}));if(!response.ok||!payload.customer)throw new Error(payload.message||'Customer details are unavailable.');
+ return payload.customer;
+}
