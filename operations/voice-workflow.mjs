@@ -1,7 +1,7 @@
 // Voice command validation and deterministic proposals. No I/O here.
 import * as p from './domain.mjs';
 import {orderRef,recipeChange} from './voice-insights.mjs';
-export const voiceIntents=['today','shopping','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft'];
+export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft'];
 const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version'];
 const str=(x,max=120)=>typeof x==='string'&&!!x.trim()&&x.length<=max;
 const qty=(x,min=0)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=1000000;
