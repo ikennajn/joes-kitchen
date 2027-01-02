@@ -63,6 +63,13 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/Dry pasta/);
   click({shoppingMode:"list"});
   assert.match(screen.innerHTML,/To buy/);
+  click({receiptAction:"open"});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/Take photo/);
+  assert.match(screen.innerHTML,/Choose from photos/);
+  assert.doesNotMatch(screen.innerHTML,/Confirm receipt &amp; update inventory/);
+  click({receiptAction:"back"});
+  assert.match(screen.innerHTML,/To buy/);
   click({nav:'fulfillment'});
   assert.doesNotMatch(screen.innerHTML,/data-status=/);
   click({detail:'a'});
