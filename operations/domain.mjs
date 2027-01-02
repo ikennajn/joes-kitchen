@@ -195,6 +195,22 @@ export function replenishmentCandidates(inventory){
  return inventory.filter(i=>i.current_qty!=null&&i.current_qty!==''&&i.par_level!=null&&i.par_level!==''&&Number.isFinite(Number(i.current_qty))&&Number(i.current_qty)>=0&&Number.isFinite(Number(i.par_level))&&Number(i.par_level)>Number(i.current_qty)).map(i=>({...i,restock:nround(Number(i.par_level)-Number(i.current_qty)),store:String(i.store||'').trim()||'No store assigned'}));
 }
 
+// Low stock is based on recorded par targets, not estimated recipe requirements.
+export function lowStockReport(inventory,today=localDay()){
+ const num=v=>v==null||String(v).trim()===''||!Number.isFinite(Number(v))||Number(v)<0?null:Number(v);
+ const items=[],needsCount=[],noTarget=[];
+ for(const i of inventory){
+  const onHand=num(i.current_qty),target=num(i.par_level),unit=i.unit||'units';
+  const counted=i.quantity_source==='counted'&&!!i.last_verified_at&&!Number.isNaN(Date.parse(i.last_verified_at))&&localDay(i.last_verified_at)>=addDays(today,-7)&&localDay(i.last_verified_at)<=today;
+  const row={id:i.id,name:i.name,unit,onHand,target,restock:onHand!=null&&target!=null?Math.max(0,nround(target-onHand)):null,store:String(i.store||'').trim(),counted};
+  if(onHand===0||(onHand!=null&&target!=null&&onHand<target))items.push(row);
+  if(onHand==null)needsCount.push(row);
+  if(target==null)noTarget.push(row);
+ }
+ items.sort((a,b)=>Number(b.onHand===0)-Number(a.onHand===0)||String(a.name).localeCompare(String(b.name)));
+ return {items,needsCount,noTarget,total:inventory.length,out:items.filter(i=>i.onHand===0).length,unverified:items.filter(i=>!i.counted).length};
+}
+
 // Missing delivery weeks are unknown, not zero demand.
 export function demandHistory(orders,referenceDay,windowWeeks=8){
  const end=upcomingMonday(referenceDay),start=addDays(end,-windowWeeks*7),weeks=new Set(),dishes=new Map(),seen=new Set();let orderCount=0;
@@ -259,6 +275,7 @@ export function kitchenIntent(text){
  if(!q)return null;
  if(/^(what (should|do) i (cook|prep|prepare)( today)?|what('?s| is) (next|on the plan)|today('?s)? (plan|tasks)|what do i need to do( today)?)$/i.test(q))return {intent:'today'};
  if(/^(what (do i need to buy|should i buy)|shopping list|show (my )?shopping list)$/i.test(q))return {intent:'shopping'};
+ if(/\b(low[ -]stock|running (?:low|out)|below (?:par|target)|out of stock|needs? restock(?:ing)?|need(?:s)? to restock|restock list|what (?:is|are) low|what(?:'s| is) running low)\b/i.test(q))return {intent:'low_stock'};
  let m=q.match(/^(?:scale|show|make)\s+(.+?)\s+for\s+(\d+(?:\.\d+)?)\s*(portions?|servings?|plates?|wraps?|g|kg|lb|oz|cups?)?$/i);
  if(m)return {intent:'recipe',name:m[1],quantity:Number(m[2]),...(m[3]?{unit:m[3]}:{})};
  m=q.match(/^(?:recipe for|show recipe for|show me the recipe for|open recipe|how (?:do i|to) make)\s+(.+)$/i);
@@ -270,8 +287,8 @@ export function kitchenIntent(text){
  return null;
 }
 export function validKitchenIntent(v){
- if(!v||!['today','shopping','recipe','stock','count'].includes(v.intent))return null;
- if(['today','shopping'].includes(v.intent))return {intent:v.intent};
+ if(!v||!['today','shopping','low_stock','recipe','stock','count'].includes(v.intent))return null;
+ if(['today','shopping','low_stock'].includes(v.intent))return {intent:v.intent};
  if(typeof v.name!=='string'||!v.name.trim()||v.name.length>120)return null;
  const out={intent:v.intent,name:v.name.trim()};
  if(v.quantity!=null){if(typeof v.quantity!=='number'||!Number.isFinite(v.quantity)||v.quantity<0||v.quantity>1000000)return null;out.quantity=v.quantity;}
