@@ -18,7 +18,7 @@ test('realtime endpoint restricts owner and payload and sends only fixed session
   assert.equal(opts.body.get('sdp'),sdp);
   const config=JSON.parse(opts.body.get('session'));
   assert.equal(config.model,'gpt-realtime-2.1-mini');assert.deepEqual(config.output_modalities,['audio']);
-  assert.equal(config.tools.length,1);assert.equal(config.tools[0].name,'kitchen_query');
+  assert.equal(config.tools.length,1);assert.equal(config.tools[0].name,'kitchen_query');assert.ok(config.tools[0].parameters.properties.intent.enum.includes('low_stock'));assert.match(config.instructions,/always call low_stock/);
   assert.doesNotMatch(JSON.stringify(config),/mock-owner|test-secret-not-real|customer@example/);
   return {ok:providerStatus===200,status:providerStatus,text:async()=>sdp};
  };
@@ -37,6 +37,7 @@ test('realtime endpoint restricts owner and payload and sends only fixed session
 const call=(arguments_,id='call_1',name='kitchen_query')=>({type:'function_call',name,call_id:id,arguments:JSON.stringify(arguments_)});
 test('realtime tool input rejects arbitrary actions and invalid values',()=>{
  assert.deepEqual(parseTool(call({intent:'stock',name:'Rice'})),{intent:'stock',name:'Rice'});
+ assert.deepEqual(parseTool(call({intent:'low_stock'})),{intent:'low_stock'});
  for(const v of [{intent:'write'},{intent:'stock',name:'rice',customer:'x'},{intent:'count',quantity:-1},{intent:'count',quantity:'10'},{intent:'recipe_step',step:0}])assert.equal(parseTool(call(v)),null);
  assert.equal(parseTool(call({intent:'stock'},'c','custom_db_query')),null);
 });
