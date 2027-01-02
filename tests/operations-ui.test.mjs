@@ -51,6 +51,10 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/To buy/);
   assert.match(screen.innerHTML,/<details class="disclosure stock-row"><summary>/);
   assert.match(screen.innerHTML,/data-stock=/);
+  assert.match(screen.innerHTML,/Restaurant Depot/);
+  assert.match(screen.innerHTML,/Pantry &amp; supply restock/);
+  assert.match(screen.innerHTML,/not added to order list/);
+  assert.match(screen.innerHTML,/data-use-stock=/);
   click({nav:'fulfillment'});
   assert.doesNotMatch(screen.innerHTML,/data-status=/);
   click({detail:'a'});
