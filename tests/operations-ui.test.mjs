@@ -64,6 +64,17 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.equal(panel.hidden,true);assert.equal(panel.innerHTML,'');
   click({detail:'a'});
   assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
+  click({detail:'g'});
+  assert.match(screen.innerHTML,/data-catering-quote="g"/);
+  click({cateringQuote:'g'});assert.match(screen.innerHTML,/id="cateringForm"/);
+  events.submit({preventDefault(){},target:{id:'cateringForm',values:{price0:'125',manual0:'40',recipe0:'',factor0:'',labor:'25',packaging:'5',delivery:'0',overhead:'0',service:'0',tax:'',margin:'40',client:'Sample client'}}});
+  assert.match(screen.innerHTML,/Estimated profit[\s\S]*\$55.00/);
+  assert.doesNotMatch(screen.innerHTML,/Copy saved proposal/);
+  click({quoteAction:'save'});await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/Copy saved proposal/);
+  click({quoteAction:'back'});assert.match(screen.innerHTML,/Saved draft/);
+  click({cateringQuote:'g'});assert.match(screen.innerHTML,/Copy saved proposal/);
+  click({quoteAction:'back'});
   click({nav:'capture'});
   assert.match(screen.innerHTML,/name="kind"[\s\S]*Meal prep[\s\S]*Catering/);
   assert.match(screen.innerHTML,/<details class="disclosure" id="captureMenu">/);
