@@ -95,3 +95,16 @@ test('schedule makes stock review actionable and only adds shared prep after usa
  const covered=p.productionSchedule({...input,checks:[{...prepared,quantity:200}]});assert.ok(!covered.tasks.some(t=>t.id==='component-filling'));assert.ok(!covered.tasks.some(t=>t.id==='stock'));assert.ok(covered.tasks.some(t=>t.id==='recipes'));
  const next=p.dailySchedule(before,'2026-12-29');assert.equal(next.nextDate,'2027-01-01');
 });
+test('purchasing groups by linked preferred store and never deducts package counts',()=>{
+ const inv=[{id:'a',name:'Rice',unit:'bags',current_qty:2,par_level:3,store:'Restaurant Depot'},{id:'b',name:'Oil',unit:'ml',current_qty:400,par_level:500,store:'Costco'},{id:'c',name:'Peppers',unit:'ct',current_qty:1,par_level:2}];
+ const req=[{key:'a|g',inventoryId:'a',name:'Rice',unit:'g',quantity:900},{key:'b|ml',inventoryId:'b',name:'Oil',unit:'ml',quantity:550},{key:'c|ct',inventoryId:'c',name:'Peppers',unit:'ct',quantity:4},{key:'d|g',name:'Unlinked',unit:'g',quantity:10}];
+ const rows=p.purchaseRows(req,inv,[{plan_date:'2027-01-04',ingredient_key:'b|ml',quantity:400}], '2027-01-04');
+ assert.deepEqual(rows.map(r=>r.buy),[null,150,null,null]);
+ assert.deepEqual(rows.map(r=>r.candidate),[null,400,null,null]);
+ assert.deepEqual(p.groupStores(rows).map(g=>g.store),['Costco','Restaurant Depot','No store assigned']);
+ assert.deepEqual(p.replenishmentCandidates(inv).map(i=>i.restock),[1,100,1]);
+ assert.equal(p.recordedStockCandidate(req[1],{...inv[1],id:'other'}),null);
+ assert.equal(p.recordedStockCandidate(req[1],{...inv[1],current_qty:null}),null);
+ assert.equal(p.recordedStockCandidate(req[1],{...inv[1],unit:'l'}),null);
+ assert.equal(p.purchaseRows(req,inv,[{plan_date:'2027-01-11',ingredient_key:'b|ml',quantity:400}],'2027-01-04')[1].buy,null);
+});
