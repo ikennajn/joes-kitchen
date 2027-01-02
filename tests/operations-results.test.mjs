@@ -15,7 +15,7 @@ test('shopping, tasks, orders and insights show separate metrics and actionable 
  assert.match(s,/To buy<\/span><strong>1/);assert.match(s,/Stock checks<\/span><strong>3/);assert.match(s,/Recipe links<\/span><strong>2/);assert.match(s,/Rice/);
  assert.match(render('tasks',{items:[{title:'Prep',date:'Jan 4',detail:'Chop'}]},'production'),/Prep/);
  assert.match(render('order',{status:'Ready',date:'Jan 4',type:'Meal prep',confirmed:true,items:[{title:'Pasta',quantity:2}]},'open-order'),/Order items \(1\)/);
- assert.match(render('insights',{summary:{plannedPortions:20,confirmedOrders:4,observedWeeks:1,historicalOrders:5,historicalPortions:25},items:['2 checks']},'insights'),/Revenue and margin data are not connected/);
+ assert.match(render('insights',{summary:{plannedPortions:20,confirmedOrders:4,observedWeeks:1,historicalOrders:5,historicalPortions:25},items:['2 checks']},'insights'),/Open Business insights for payments and verified ingredient cost estimates/);
 });
 test('review cards keep writes explicit and show only one pending proposal',()=>{
  const r={type:'inventory',id:'a',title:'Rice',summary:'Record purchase',before:1,delta:2,unit:'lb'};

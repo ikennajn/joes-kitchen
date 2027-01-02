@@ -1,8 +1,9 @@
 // Voice command validation and deterministic proposals. No I/O here.
 import * as p from './domain.mjs';
+import {readIntents,writeIntents} from './assistant-extensions.mjs';
 import {orderRef,recipeChange} from './voice-insights.mjs';
-export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft'];
-const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version'];
+export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft',...readIntents,...writeIntents];
+const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version','days','price'];
 const str=(x,max=120)=>typeof x==='string'&&!!x.trim()&&x.length<=max;
 const qty=(x,min=0)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=1000000;
 const validDate=x=>str(x,10)&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x))&&new Date(x+'T12:00:00Z').toISOString().slice(0,10)===x;
@@ -11,6 +12,11 @@ const statuses=['confirmed','preparing','ready','out_for_delivery','delivered','
 export function validateVoiceCommand(a){
  if(!a||typeof a!=='object'||Array.isArray(a)||!voiceIntents.includes(a.intent)||Object.keys(a).some(k=>!fields.includes(k)))return null;
  for(const [k,max] of [['name',120],['unit',30],['notes',4000],['ingredient',120],['instruction',1200]])if(a[k]!=null&&!str(a[k],max))return null;
+ if(a.days!=null&&(![7,14,30].includes(a.days)||a.intent==='financials'&&a.days===14))return null;
+ if(a.price!=null&&(!qty(a.price,0.000001)||Math.abs(a.price*100-Math.round(a.price*100))>0.000001))return null;
+ if(['recipe_cost','catering_estimate',...writeIntents].includes(a.intent)&&!str(a.name))return null;
+ if(writeIntents.includes(a.intent)&&(!str(a.unit,30)||!qty(a.quantity,a.intent==='set_package_cost'?0.000001:0)||a.intent==='set_package_cost'&&!qty(a.price,0.000001)))return null;
+ if(a.intent==='catering_estimate'&&!/^#?(?:\d+|DEMO-\d+|EXT-[0-9a-f]{8})$/i.test(a.name))return null;
  if(a.quantity!=null&&!qty(a.quantity))return null;
  if(a.date!=null&&!validDate(a.date))return null;
  if(a.status!=null&&!statuses.includes(a.status))return null;

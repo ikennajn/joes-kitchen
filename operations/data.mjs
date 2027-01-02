@@ -144,3 +144,12 @@ export async function loadShopifyFinancials(db){
  const payload=await r.json().catch(()=>({}));if(!r.ok||!payload.financials)throw Error(payload.message||'Shopify payments unavailable.');
  return payload.financials;
 }
+
+export async function saveVoiceCostBasis(db,row,household,previous){
+ const value={...row,household_id:household,updated_at:new Date().toISOString()};
+ const table=db.from('operations_cost_bases');
+ if(!previous)return result(table.insert(value).select().single());
+ let q=table.update(value).eq('household_id',household).eq('inventory_item_id',row.inventory_item_id);
+ q=previous.updated_at?q.eq('updated_at',previous.updated_at):q.is('updated_at',null);
+ return result(q.select().single());
+}

@@ -32,7 +32,7 @@ export class KitchenRealtime{
  touch(){clearTimeout(this.idle);this.idle=setTimeout(()=>this.stop('Paused after inactivity. Tap to talk again.'),IDLE_MS);}
  send(event){if(!this.closed&&this.channel?.readyState==='open')this.channel.send(JSON.stringify(event));}
  resumeAudio(){this.audio?.play().then(()=>this.status('Listening…')).catch(()=>this.status('Audio paused. Tap Enable sound.'));}
- event(raw){
+ async event(raw){
   let e;try{e=JSON.parse(raw);}catch{return;}
   if(e.type==='input_audio_buffer.speech_started'){this.toolTurn=false;this.touch();this.status('Listening…');}
   if(e.type==='input_audio_buffer.speech_stopped'){this.touch();this.status('Thinking…');}
@@ -55,7 +55,7 @@ export class KitchenRealtime{
    this.toolTurn=true;this.seen.add(item.call_id);
    if(++this.calls>20){this.stop('Session limit reached. Tap to continue.');return;}
    const args=parseTool(item);let output={message:'Unsupported request. Ask again.'};
-   if(args){try{output=this.query(args);}catch{output={message:'Kitchen information unavailable. Do not guess.'};}}
+   if(args){try{const value=this.query(args);output=value&&typeof value.then==='function'?await value:value;if(this.closed)return;}catch{output={message:'Kitchen information unavailable. Do not guess.'};}}
    this.send({type:'conversation.item.create',item:{type:'function_call_output',call_id:item.call_id,output:JSON.stringify(output)}});sent=true;
   }
   if(sent)this.send({type:'response.create'});else{

@@ -7,7 +7,8 @@ import {savedBasis,renderCostBasis,renderCatalogForm,renderRecipeCost,renderCost
 import {externalBooking,fulfillmentOrders,packingRows,manualAdjustment,manualRecipeProposal} from './manual.mjs';
 import {renderVoiceResult,renderVoiceReview} from './voice-results.mjs';
 import {businessSummary,attentionItems,orderRef,recipeSnapshot,recipeChange,voiceMarker,pendingMarker,cateringQuote} from './voice-insights.mjs';
-import {voiceProposal,orderSnapshot} from './voice-workflow.mjs';
+import {assistantRead,assistantWrite,readIntents,writeIntents,localAssistantCommand} from './assistant-extensions.mjs';
+import {voiceProposal,orderSnapshot,validateVoiceCommand} from './voice-workflow.mjs';
 import {KitchenRealtime} from './realtime.mjs';
 import * as p from './domain.mjs';import * as data from './data.mjs';import {demoData} from './demo.mjs';
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const pretty=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}):'Date needed';let today=p.localDay();let monday=p.upcomingMonday(today),view='home',filter='upcoming',scope='cycle',detail=null,message=null,busy=false,db=null,member=null,state=null;const demo=new URLSearchParams(location.search).get('demo')==='1';
@@ -103,11 +104,11 @@ function scheduleCard(){
  const defaultDate=schedule.groups.find(g=>g.date===today)?.date||firstPending;
  return `<section class="card schedule-card"><div class="split"><h2>Preparation checklist</h2><span class="muted">${done} of ${manual.length} checked</span></div><p class="muted">Suggested timing · check off work whenever you complete it.</p>${schedule.groups.map(g=>{const left=g.tasks.filter(t=>!t.done).length;return `<details class="disclosure schedule-day" ${g.date===(openScheduleDate||defaultDate)?'open':''}><summary><span class="disclose-label"><strong>${esc(scheduleDate(g.date))}</strong><small>${g.date===today?'Today · ':g.date<today&&left?'Overdue · ':''}${left?left+' open':'Complete'}</small></span><span class="disclose-chevron">${svg('chevron')}</span></summary><div class="disclosure-body">${g.tasks.map(t=>scheduleRow(t)).join('')}</div></details>`;}).join('')}<p class="muted">Review draft recipe amounts and storage timing before cooking. Catering remains separate from this Monday plan.</p></section>`;
 }
-let insightsDays=30,insightsFinancial=null,insightsReceipts=null,insightsMeta={};
-async function refreshInsights(){
- if(insightsMeta.loading)return;
+let insightsDays=30,insightsFinancial=null,insightsReceipts=null,insightsMeta={},insightsInFlight=null;
+function refreshInsights(){
+ if(insightsMeta.loading)return insightsInFlight;
  insightsMeta={loading:true,attempted:true};render();
- try{
+ insightsInFlight=(async()=>{try{
   if(demo){
    const dates=[p.addDays(today,-3),p.addDays(today,-1)];
    const orders=dates.map((date,i)=>({id:'sample-fin-'+i,createdAt:date+'T12:00:00Z',tags:[],test:false,netPaymentSet:{shopMoney:{currencyCode:'USD',amount:String([240,135][i])}},lineItems:{nodes:[{title:'Sample meal',product:{productType:'Meal Prep'},variant:{id:'jollof',price:'15'}}]}}));
@@ -118,7 +119,7 @@ async function refreshInsights(){
    if(payments.status==='rejected')insightsMeta.paymentError=payments.reason?.message||'Shopify unavailable';
    if(receipts.status==='rejected')insightsMeta.receiptError=receipts.reason?.message||'Receipts unavailable';
   }
- }finally{insightsMeta.loading=false;if(view==='insights')render();}
+ }finally{insightsMeta.loading=false;if(view==='insights')render();}})();return insightsInFlight;
 }
 function insightsData(){return businessSummary({...voiceContext(),today});}
 function insightsScreen(){
@@ -311,6 +312,17 @@ async function applyVoiceProposal(id,manual=false){
    attempted=true;
    if(demo){i.current_qty=r.type==='count'?r.quantity:r.before+r.delta;i.quantity_source=r.type==='count'?'counted':'estimated';i.updated_at=new Date().toISOString();}
    else if(r.type==='count')await data.recordInventoryCount(db,r.itemId,r.quantity);else await data.recordVoiceAdjustment(db,r);
+  }else if(r.type==='restock_target'||r.type==='package_cost'){
+   const i=state.inventory.find(x=>x.id===r.itemId);if(!i||(i.updated_at??null)!==r.version)throw Error('Inventory item changed since review. Ask again.');
+   if(r.type==='restock_target'){
+    if((i.par_level??null)!==r.before||!p.sameKitchenUnit(i.unit,r.unit))throw Error('Restock target changed. Ask again.');
+    attempted=true;if(demo)Object.assign(i,{par_level:r.quantity,updated_at:new Date().toISOString()});else await data.saveCatalogMetadata(db,i,{par_level:r.quantity});
+   }else{
+    const prior=(state.costBases||[]).find(b=>b.inventory_item_id===i.id)||null;
+    if(JSON.stringify(prior)!==JSON.stringify(r.previous))throw Error('Package measurement changed. Ask again.');
+    attempted=true;const saved=demo?{...r.basis,updated_at:new Date().toISOString()}:await data.saveVoiceCostBasis(db,r.basis,member.household_id,prior);
+    state.costBases??=[];replace(state.costBases,saved,b=>b.inventory_item_id===i.id);
+   }
   }else if(r.type==='order'){
    const o=getOrder(r.orderId);if(!o||orderSnapshot(o)!==r.expected)throw new Error('Order changed since review. Discard and ask again.');
    attempted=true;if(demo)Object.assign(o,r.patch);else await data.patchVoiceOrder(db,o.id,r.version,r.patch);
@@ -357,7 +369,7 @@ function presentVoice(r){
 }
 function voiceScreen(){
  const liveAllowed=!demo&&member?.role==='owner',supported=liveAllowed?!!(window.RTCPeerConnection&&window.navigator?.mediaDevices?.getUserMedia):!!(window.SpeechRecognition||window.webkitSpeechRecognition),r=presentVoice(voiceResult),active=!!liveVoice,compact=!!(r||voicePending.length);
- return heading('Kitchen assistant','Ask your kitchen','Recipes, stock and your next tasks.',`<button class="quiet" data-voice-action="close">Close</button>`)+voiceReview()+renderVoiceResult(r,{speaker:svg('speaker'),chevron:svg('chevron')})+`<section class="card voice-panel ${compact?'voice-compact':''}"><div class="voice-control"><div class="voice-orb ${active||voiceStatus==='Listening…'?'listening':''}"><button type="button" data-voice-action="listen" aria-label="${active?'End voice session':'Start voice input'}" ${!supported?'disabled':''}>${active?'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>':svg('mic')}</button></div><p class="voice-state" role="status">${esc(voiceStatus||(supported?(compact?'Ask a follow-up':'Tap to talk'):'Microphone unavailable in this browser'))}</p></div>${active?`<p class="muted voice-service-notice">Tap to end the conversation.</p>${voiceStatus.startsWith('Audio paused')?'<button class="quiet" data-voice-action="audio">Enable sound</button>':''}`:`<p class="muted voice-service-notice">${liveAllowed?'Live AI voice · OpenAI processes audio and requested kitchen data.':demo?'Sample workspace · no paid AI connection.':'Browser speech · local commands.'}</p><details class="disclosure voice-type"><summary>Type instead</summary><form id="voiceForm" class="form"><label>Your command<textarea rows="2" name="command" maxlength="500" placeholder="How much rice do I have?">${esc(voiceText)}</textarea></label><button class="primary" type="submit">Ask</button></form></details>${!compact?`<div class="voice-examples"><button class="quiet" data-voice-example="What should I prep today?">What should I prep today?</button><button class="quiet" data-voice-example="What items are running low?">What items are running low?</button><button class="quiet" data-voice-example="Recipe for Rasta pasta">Recipe for Rasta pasta</button></div>`:''}` }<details class="disclosure voice-privacy"><summary>Voice &amp; AI privacy</summary><p class="muted">${liveAllowed?'OpenAI receives microphone audio and relevant tool results during a live session. Do not speak customer contact details. No customer records are sent by the app. Sessions stop after 5 minutes or inactivity.':'Your browser may send speech to its recognition service. Operations interprets supported commands locally.'} No background listening. All proposed changes require confirmation.</p></details></section>`;
+ return heading('Kitchen assistant','Ask your kitchen','Orders, recipes, stock and business insights.',`<button class="quiet" data-voice-action="close">Close</button>`)+voiceReview()+renderVoiceResult(r,{speaker:svg('speaker'),chevron:svg('chevron')})+`<section class="card voice-panel ${compact?'voice-compact':''}"><div class="voice-control"><div class="voice-orb ${active||voiceStatus==='Listening…'?'listening':''}"><button type="button" data-voice-action="listen" aria-label="${active?'End voice session':'Start voice input'}" ${!supported?'disabled':''}>${active?'<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>':svg('mic')}</button></div><p class="voice-state" role="status">${esc(voiceStatus||(supported?(compact?'Ask a follow-up':'Tap to talk'):'Microphone unavailable in this browser'))}</p></div>${active?`<p class="muted voice-service-notice">Tap to end the conversation.</p>${voiceStatus.startsWith('Audio paused')?'<button class="quiet" data-voice-action="audio">Enable sound</button>':''}`:`<p class="muted voice-service-notice">${liveAllowed?'Voice &amp; typed AI · OpenAI processes requests and selected kitchen data.':demo?'Sample workspace · no paid AI connection.':'Browser speech · local commands.'}</p><details class="disclosure voice-type"><summary>Type instead</summary><form id="voiceForm" class="form"><label>Your command<textarea rows="2" name="command" maxlength="500" placeholder="How much rice do I have?">${esc(voiceText)}</textarea></label><button class="primary" type="submit">Ask</button></form></details>${!compact?`<div class="voice-examples"><button class="quiet" data-voice-example="What should I prep today?">What should I prep today?</button><button class="quiet" data-voice-example="What items are running low?">What items are running low?</button><button class="quiet" data-voice-example="Recipe for Rasta pasta">Recipe for Rasta pasta</button><details class="disclosure"><summary>More things to ask</summary><div class="disclosure-body"><button class="quiet" data-voice-example="Upcoming catering orders">Upcoming catering orders</button><button class="quiet" data-voice-example="Financials last 7 days">Financials last 7 days</button><button class="quiet" data-voice-example="Cost of Rasta pasta">Cost of Rasta pasta</button><button class="quiet" data-voice-example="Purchasing outlook">Purchasing outlook</button><button class="quiet" data-voice-example="Dish economics">Dish economics</button><button class="quiet" data-voice-example="List recipes">List recipes</button></div></details></div>`:''}` }<details class="disclosure voice-privacy"><summary>Voice &amp; AI privacy</summary><p class="muted">${liveAllowed?'OpenAI receives microphone audio and relevant tool results during a live session, or your typed request for AI routing. Do not include customer contact details. No customer records are sent by the app. Sessions stop after 5 minutes or inactivity.':'Your browser may send speech to its recognition service. Operations interprets supported commands locally.'} No background listening. All proposed changes require confirmation.</p></details></section>`;
 }
 function answerKitchen(intent,choice=null){
  const v=p.validKitchenIntent(intent);if(!v)return {title:'Try another command',text:'Try “Recipe for Rasta pasta”, “How much rice do I have?” or “What should I prep today?”'};
@@ -380,16 +392,41 @@ async function askKitchen(text,spoken=false){
  if(liveVoice)stopKitchenVoice();
  voiceText=String(text||'').trim().slice(0,500);if(!voiceText)return;
  const gen=++voiceGeneration;voiceStatus='Thinking…';voiceResult=null;render();
- try{if(/^(business insights|how is business|what needs attention|what should i prioritize)\??$/i.test(voiceText)){liveKitchenQuery({intent:/attention|prioritize/i.test(voiceText)?'attention':'business_insights'});voiceStatus='';render();return;}const m=voiceText.match(/^(add|use|waste)\s+(\d+(?:\.\d+)?)\s+([a-z]+)\s+(?:of\s+)?(.+)$/i),o=voiceText.match(/^mark\s+(#?(?:\d+|DEMO-\d+))\s+(ready|preparing|delivered|out for delivery|cancelled)$/i);
- if(m||o){const action=m?{intent:'inventory_adjust',mode:({add:'purchase',use:'use',waste:'waste'})[m[1].toLowerCase()],quantity:Number(m[2]),unit:m[3],name:m[4]}:{intent:'order_update',name:o[1],status:o[2].toLowerCase().replaceAll(' ','_')};const result=voiceProposal(action,voiceContext());voiceStatus='';if(result.proposal)queueVoice(result.proposal);else{voiceResult={title:'Review request',text:result.message};render();}return;}
- let intent=p.kitchenIntent(voiceText);if(gen!==voiceGeneration||view!=='assistant')return;voiceResult=presentVoice(answerKitchen(intent));voiceStatus='';render();if(spoken)speakKitchen(voiceResult.title+'. '+voiceResult.text);}
+ try{
+  let intent=localAssistantCommand(voiceText);
+  if(!intent&&/^(what needs attention|what should i prioritize)\??$/i.test(voiceText))intent={intent:'attention'};
+  const m=voiceText.match(/^(add|use|waste)\s+(\d+(?:\.\d+)?)\s+([a-z]+)\s+(?:of\s+)?(.+)$/i),o=voiceText.match(/^mark\s+(#?(?:\d+|DEMO-\d+))\s+(ready|preparing|delivered|out for delivery|cancelled)$/i);
+  if(!intent&&(m||o))intent=m?{intent:'inventory_adjust',mode:({add:'purchase',use:'use',waste:'waste'})[m[1].toLowerCase()],quantity:Number(m[2]),unit:m[3],name:m[4]}:{intent:'order_update',name:o[1],status:o[2].toLowerCase().replaceAll(' ','_')};
+  if(!intent){const local=p.kitchenIntent(voiceText);if(local&&(demo||local.intent!=='low_stock'||!/\b(set|change|update|mark|add|remove|adjust|delete)\b/i.test(voiceText)))intent=local;}
+  if(!intent&&!demo&&member?.role==='owner'){
+   const {data:auth,error}=await db.auth.getSession();if(error||!auth.session)throw Error('Sign in again to use AI.');
+   const res=await fetch('/api/operations-voice',{method:'POST',cache:'no-store',headers:{Authorization:'Bearer '+auth.session.access_token,'Content-Type':'application/json'},body:JSON.stringify({command:voiceText,today,cycle:monday})});
+   const body=await res.json();if(!res.ok)throw Error(body.message||'AI unavailable.');
+   intent=validateVoiceCommand(body.command);if(!intent){if(gen!==voiceGeneration||view!=='assistant')return;voiceResult={title:'Clarify request',text:body.clarification||'Specify the requested action.'};voiceStatus='';render();return;}
+  }
+  if(gen!==voiceGeneration||view!=='assistant')return;
+  if(!intent){voiceResult=presentVoice(answerKitchen(null));}else{
+   const pendingBefore=voicePending.length;const result=await liveKitchenQuery(intent);if(gen===voiceGeneration&&!voiceResult&&voicePending.length===pendingBefore&&result?.message)voiceResult={title:'Kitchen assistant',text:result.message};
+  }
+  if(gen!==voiceGeneration||view!=='assistant')return;
+  voiceStatus='';render();if(spoken&&voiceResult)speakKitchen(voiceResult.title+'. '+voiceResult.text);
+ }
  catch(e){if(gen!==voiceGeneration||view!=='assistant')return;voiceResult={title:'Try a direct command',text:e.message||'The AI service is unavailable.'};voiceStatus='';render();}
 }
 // Live tool responses are intentionally limited to selected kitchen fields, never raw order rows,
 // customer contact information, auth/session tokens, database IDs or free-form order notes.
 function liveKitchenQuery(a){
+ if(!validateVoiceCommand(a))return {message:'Incomplete request. Ask for missing details.'};
+ if(readIntents.includes(a.intent)){
+  const gen=voiceGeneration,session=liveVoice;
+  const finish=()=>{if(gen!==voiceGeneration||session!==liveVoice||view!=='assistant')return {message:'Request ended.'};const result=assistantRead(a,{state,today,cycle:monday,finance:insightsFinancial,receipts:insightsReceipts});voiceResult=result;render();return {message:result.text};};
+  if(['financials','dish_economics'].includes(a.intent))return (async()=>{await refreshInsights();return finish();})();
+  return finish();
+ }
+ if(writeIntents.includes(a.intent)){if(busy)return {message:'Wait for the current save.'};const outcome=assistantWrite(a,voiceContext());if(outcome.proposal)return queueVoice(outcome.proposal);voiceResult={title:'Review request',text:outcome.message};render();return {message:outcome.message};}
+
  if(a.intent==='quote_draft'){const q=cateringQuote(a);if(!q)return {message:'Quote is too large or invalid. Review the prices.'};voiceResult={title:'Catering estimate',text:q.text,action:'copy-quote',presentation:{kind:'quote',quote:q}};render();return {message:'Estimate prepared for review. Food subtotal: $'+(q.totalCents/100).toFixed(2)+'. No taxes or delivery added. Not sent or saved.'};}
- if(['business_insights','attention'].includes(a.intent)){const m=insightsData(),items=attentionItems(m);voiceResult={title:a.intent==='attention'?'Needs attention':'Business insights',text:a.intent==='attention'?(items.join('; ')||'No flagged work in this plan.'):'Recorded history: '+m.historicalOrders+' orders and '+m.historicalPortions+' portions over '+m.observedWeeks+' observed weeks. Next Monday: '+m.plannedPortions+' portions. Revenue and margin data are not connected.',action:'insights',presentation:{kind:'insights',summary:m,items,attentionOnly:a.intent==='attention'}};render();return {message:voiceResult.text,summary:m};}
+ if(['business_insights','attention'].includes(a.intent)){const m=insightsData(),items=attentionItems(m);voiceResult={title:a.intent==='attention'?'Needs attention':'Business insights',text:a.intent==='attention'?(items.join('; ')||'No flagged work in this plan.'):'Recorded history: '+m.historicalOrders+' orders and '+m.historicalPortions+' portions over '+m.observedWeeks+' observed weeks. Next Monday: '+m.plannedPortions+' portions. Open Business insights for Shopify net payments and verified cost estimates.',action:'insights',presentation:{kind:'insights',summary:m,items,attentionOnly:a.intent==='attention'}};render();return {message:voiceResult.text,summary:m};}
  if(['inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','customer_update'].includes(a.intent)){
   if(busy)return {message:'A review is being saved. Please wait.'};
   const outcome=voiceProposal(a,voiceContext());
@@ -529,10 +566,14 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b||
  if(a==='copy-quote'&&voiceResult?.action==='copy-quote'){void window.navigator.clipboard.writeText(voiceResult.text).then(()=>flash('Estimate copied.')).catch(()=>setBanner('Select and copy the estimate manually.'));return;}if(a==='customer-update'&&voiceResult?.action==='customer-update'){openCustomerDraft(voiceResult.id);return;}if(a==='open-order'&&voiceResult?.action==='open-order'){const id=voiceResult.id;filter='all';go('orders');detail=id;render();return;}if(a==='recipe'&&voiceResult?.action==='recipe'){openRecipe(voiceResult.id,voiceResult.quantity);return;}
  if(a==='low-stock'&&voiceResult?.action==='low-stock'){shoppingMode='inventory';inventoryFilter='low';inventorySearch='';openInventoryId=null;go('shopping');return;}
  if(a==='stock'&&voiceResult?.action==='stock'){shoppingMode='inventory';inventoryFilter='all';inventorySearch='';openInventoryId=voiceResult.id;go('shopping');return;}
+ if(a==='inventory-list'){shoppingMode='inventory';inventoryFilter='all';inventorySearch='';openInventoryId=null;go('shopping');return;}
+ if(a==='recipe-list'){recipeSelected=null;recipeSearch='';go('recipes');return;}
+ if(a==='order-list'){filter='all';go('orders');return;}
+ if(a==='catering-estimate'&&voiceResult?.action==='catering-estimate'){openCateringQuote(voiceResult.id);return;}
  if(a==='shopping'){scope='cycle';shoppingMode='list';go('shopping');return;}if(a==='production'){go('production');return;}
  if(a==='confirm-count'&&voiceResult?.action==='count'){stopKitchenVoice();const r=voiceResult,item=state.inventory.find(i=>i.id===r.id);if(!item||!p.sameKitchenUnit(r.unit,item.unit)||item.current_qty!==r.previous){voiceResult={title:'Stock changed',text:'Please check the current stock again before confirming.'};render();return;}run(async()=>{if(demo){Object.assign(item,{current_qty:r.quantity,quantity_source:'counted',last_verified_at:new Date().toISOString()});}else{await data.recordInventoryCount(db,item.id,r.quantity);state=await data.loadData(db);}voiceResult={title:'Stock count saved',presentation:{kind:'saved'},text:item.name+': '+r.quantity+' '+r.unit+'.'};flash('Physical count saved to inventory.');});return;}
  return;
- }if(d.voiceExample){void askKitchen(d.voiceExample);return;}if(d.voiceChoice&&voiceResult?.intent){stopKitchenVoice();voiceResult=presentVoice(answerKitchen(voiceResult.intent,d.voiceChoice));render();return;}
+ }if(d.voiceExample){void askKitchen(d.voiceExample);return;}if(d.voiceChoice&&voiceResult?.intent){stopKitchenVoice();const result=answerKitchen(voiceResult.intent,d.voiceChoice);if(result.action==='count'){const i=state.inventory.find(x=>x.id===result.id);if(i&&i.current_qty!=null)queueVoice({type:'count',id:crypto.randomUUID(),itemId:i.id,before:Number(i.current_qty),version:i.updated_at??null,quantity:result.quantity,unit:i.unit,title:i.name,detail:result.text,summary:'Set physical stock count'});else voiceResult={title:'Stock count',text:'Open this item to record its first physical count.',action:'stock',id:result.id};}else voiceResult=presentVoice(result);render();return;}
  if(d.recipeId){openRecipe(d.recipeId);return;}if(d.recipeBack){if(d.recipeBack==='library'){recipeSelected=null;recipeQuantity=null;}recipeStepIndex=null;render();return;}
  if(d.stepMove!==undefined){const entry=currentRecipe();if(!entry)return;const steps=recipeStepRows(entry);const n=recipeStepIndex==null?0:recipeStepIndex+Number(d.stepMove);recipeStepIndex=n<0||n>=steps.length?null:n;render();return;}
  if(d.readStep!==undefined){const entry=currentRecipe(),step=entry&&recipeStepRows(entry)[recipeStepIndex];if(step)speakKitchen(step.instruction);return;}

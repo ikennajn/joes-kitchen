@@ -10,12 +10,13 @@ const list=(rows,key,limit=4)=>rows.slice(0,limit).join('')+(rows.length>limit?d
 const note=s=>'<p class="vr-note">'+e(s)+'</p>';
 const hero=(label,value,sub='')=>'<div class="vr-hero"><span>'+e(label)+'</span><strong>'+e(value)+'</strong>'+(sub?'<small>'+e(sub)+'</small>':'')+'</div>';
 const transition=(before,after)=>'<div class="vr-transition">'+metric('Before',before)+'<span aria-hidden="true">→</span>'+metric('After',after)+'</div>';
-const labels={recipe:'Open recipe',stock:'Open stock item','low-stock':'Review low stock',shopping:'Open shopping list',production:'Open production plan','open-order':'Open order','customer-update':'Review customer message','copy-quote':'Copy estimate',count:'Confirm stock count'};
+const labels={'inventory-list':'Open inventory','recipe-list':'Open recipes','order-list':'Open orders','catering-estimate':'Open estimate',recipe:'Open recipe',stock:'Open stock item','low-stock':'Review low stock',shopping:'Open shopping list',production:'Open production plan','open-order':'Open order','customer-update':'Review customer message','copy-quote':'Copy estimate',count:'Confirm stock count'};
 export function renderVoiceResult(r,{speaker='',chevron=''}={}){
  if(!r)return '';
  const d=r.presentation||{},kind=d.kind||'text';
  let content='';
  switch(kind){
+ case 'report':content=(d.metrics.length?metrics(...d.metrics.map(x=>metric(x.label,x.value))):'')+(d.rows.length?list(d.rows.map(x=>line(x.name,x.value,x.detail)),'report-rows',5):'')+(d.note?note(d.note):'');break;
  case 'stock':content=hero('Recorded stock',amount(d.quantity,d.unit),d.counted?'Last recorded physical count':'Not a verified current physical count')+(d.par!=null||d.store||d.verified?disclosure('Stock details',(d.par!=null?line('Par level',amount(d.par,d.unit)):'')+(d.store?line('Store',d.store):'')+(d.verified?line('Last verified',d.verified):''),'stock-details'):'')+(d.warning?note(d.warning):'');break;
  case 'low-stock':{
   const row=i=>'<div class="vr-low-row"><div class="vr-header"><strong>'+e(i.name)+'</strong><span class="chip warn">'+(i.onHand===0?'Out of stock':'Below par')+'</span></div><div class="vr-low-values">'+metric('On hand',amount(i.onHand,i.unit))+metric('Target',i.target==null?'Not set':amount(i.target,i.unit))+'</div>'+note((i.restock>0?'Restock '+amount(i.restock,i.unit)+' to target · ':'')+(i.counted?'Recent recorded count':'Count needs verification'))+(i.store?'<small class="muted">'+e(i.store)+'</small>':'')+'</div>';
@@ -29,7 +30,7 @@ export function renderVoiceResult(r,{speaker='',chevron=''}={}){
  case 'orders':content=metrics(metric('Confirmed orders',d.orders),metric('Portions',d.portions))+note('Delivery cycle · '+d.date);break;
  case 'order':content=metrics(metric('Status',d.status),metric('Fulfillment',d.date))+note(d.type+' · '+(d.confirmed?'Confirmed for planning':'Needs planning review'))+(d.items.length?disclosure('Order items ('+d.items.length+')',d.items.map(x=>line(x.title,'× '+x.quantity,x.variant)).join(''),'order-items'):'');break;
  case 'customer':content=hero('Order',d.label,d.status)+note('Message prepared for review. Nothing has been sent.');break;
- case 'insights':content=(d.attentionOnly?'':metrics(metric('Next Monday portions',d.summary.plannedPortions),metric('Confirmed orders',d.summary.confirmedOrders))+disclosure('Recorded history',metrics(metric('Orders',d.summary.historicalOrders),metric('Portions',d.summary.historicalPortions))+note(d.summary.observedWeeks+' observed weeks · Missing weeks are not treated as zero.'),'history'))+'<h3>Needs attention</h3>'+(d.items.length?list(d.items.map(s=>line(s,'')),'attention'):note('No flagged work in this plan.'))+note('Revenue and margin data are not connected.');break;
+ case 'insights':content=(d.attentionOnly?'':metrics(metric('Next Monday portions',d.summary.plannedPortions),metric('Confirmed orders',d.summary.confirmedOrders))+disclosure('Recorded history',metrics(metric('Orders',d.summary.historicalOrders),metric('Portions',d.summary.historicalPortions))+note(d.summary.observedWeeks+' observed weeks · Missing weeks are not treated as zero.'),'history'))+'<h3>Needs attention</h3>'+(d.items.length?list(d.items.map(s=>line(s,'')),'attention'):note('No flagged work in this plan.'))+note('Open Business insights for payments and verified ingredient cost estimates.');break;
  case 'quote':content=hero('Food subtotal',cash(d.quote.totalCents),'Estimate · not sent or saved')+list(d.quote.lines.map(x=>line(x.name,cash(x.lineCents),x.quantity+' × '+x.unit+' @ '+cash(x.unitCents))),'quote')+note('Taxes, delivery and other fees are not included.')+disclosure('Full copyable estimate','<pre class="quote-text">'+e(r.text)+'</pre>','quote-text');break;
  case 'count':content=transition(amount(r.previous,r.unit),amount(r.quantity,r.unit))+note(d.name+' · Confirm only if this is the actual physical count. No inventory change yet.');break;
  case 'saved':content='<span class="chip good">Saved</span>'+note(r.text);break;
@@ -42,6 +43,8 @@ export function renderVoiceReview(pending,busy=false){
  if(!pending.length)return '';
  const r=pending[0];let content='';
  if(r.type==='inventory'||r.type==='count')content=transition(amount(r.before,r.unit),amount(r.type==='count'?r.quantity:r.before+r.delta,r.unit))+note(r.type==='count'?'Physical count':'Recorded balance adjustment · estimated stock');
+ else if(r.type==='restock_target')content=transition(amount(r.before,r.unit),amount(r.quantity,r.unit))+note('Restock target only. Stock is unchanged.');
+ else if(r.type==='package_cost')content=transition(r.previous?cash(Math.round(r.previous.package_price*100))+' / '+amount(r.previous.package_quantity,r.previous.package_unit):'Not set',cash(Math.round(r.basis.package_price*100))+' / '+amount(r.basis.package_quantity,r.basis.package_unit))+note('Verified package cost only. Stock is unchanged.');
  else if(r.type==='check')content=transition(amount(r.previous,r.unit),amount(r.quantity,r.unit))+note('Shopping check for '+r.cycle+' · Inventory balance is unchanged.');
  else if(r.type==='task')content=transition(r.previous?'Complete':'Open',r.completed?'Complete':'Open')+note('Production checklist · '+r.cycle);
  else if(r.type==='batch')content=hero('Eligible order groups',r.orders.length,'Mark ready · '+r.cycle)+note('No Shopify changes or customer messages.');

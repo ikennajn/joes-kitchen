@@ -41,6 +41,12 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({voiceExample:'How much rice do I have?'});
   await new Promise(resolve=>setTimeout(resolve,0));
   assert.match(screen.innerHTML,/data-result-module="stock"[\s\S]*Recorded stock<\/span><strong>3 lb/);
+  click({voiceExample:'Financials last 7 days'});await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/data-result-module="report"/);assert.match(screen.innerHTML,/\$375.00/);
+  click({voiceExample:'set restock target for Rice to 5 lb'});await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/data-review-module="restock_target"/);assert.match(screen.innerHTML,/5 lb/);
+  const discard=screen.innerHTML.match(/data-voice-dismiss="([^"]+)"/)?.[1];assert.ok(discard);click({voiceDismiss:discard});
+  click({voiceExample:'List recipes'});await new Promise(resolve=>setTimeout(resolve,0));assert.match(screen.innerHTML,/Recipe library/);
   click({voiceAction:'close'});
   click({nav:'home'});
   assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
