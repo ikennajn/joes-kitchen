@@ -83,6 +83,11 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({recipeBack:'library'});
   click({recipeId:'v-jollof'});
   assert.match(screen.innerHTML,/Scale to/);
+  assert.match(screen.innerHTML,/Recipe cost/);assert.match(screen.innerHTML,/\$22\.00/);
+  click({costIngredient:'jollof0'});assert.match(screen.innerHTML,/Package price/);assert.match(screen.innerHTML,/Save package cost/);
+  events.submit({target:{id:'',dataset:{basisForm:'rice'},values:{package_price:'15',package_quantity:'5',package_unit:'lb',store:'Sample store'}},preventDefault(){}});
+  await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$25\.00/);
+
   click({nav:'production'});
   assert.match(screen.innerHTML,/Meal prep order cutoff/);
   const scheduleKey=screen.innerHTML.match(/data-task="([^"]+)"/)?.[1];
@@ -106,6 +111,13 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/data-inventory-count=/);
   click({inventoryFilter:"all"});
   assert.match(screen.innerHTML,/Dry pasta/);
+  click({catalogAction:'new'});assert.match(screen.innerHTML,/Add inventory item/);
+  events.submit({target:{id:'catalogForm',dataset:{},values:{name:'Demo salt',unit:'lb',par_level:'2',pack_size:'1',price:'3',store:'Sample store',category:'Pantry'}},preventDefault(){}});
+  await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Demo salt/);assert.match(screen.innerHTML,/Record usage, purchase or waste/);
+  click({catalogEdit:'rice'});assert.match(screen.innerHTML,/Edit item/);assert.doesNotMatch(screen.innerHTML,/name="unit"/);
+  events.submit({target:{id:'catalogForm',dataset:{},values:{name:'Rice',par_level:'4',pack_size:'1',price:'10',store:'Store',category:'Pantry'}},preventDefault(){}});
+  await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Target 4 lb/);
+
   events.submit({target:{id:'',dataset:{inventoryAdjust:'pasta'},values:{mode:'purchase',quantity:'2'}},preventDefault(){}});
   assert.match(screen.innerHTML,/Review stock adjustment/);assert.match(screen.innerHTML,/After<\/span><strong>3 lb/);
   click({stockReview:'apply'});await new Promise(r=>setTimeout(r,0));assert.doesNotMatch(screen.innerHTML,/Review stock adjustment/);
