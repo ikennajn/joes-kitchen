@@ -58,3 +58,50 @@ test('closing before microphone permission resolves stops late audio tracks',asy
  let resolve,stops=0;const voice=new KitchenRealtime({status(){},ended(){},env:{navigator:{mediaDevices:{getUserMedia:()=>new Promise(r=>resolve=r)}}}});
  const start=voice.start();voice.stop();resolve({getTracks:()=>[{stop(){stops++}}]});await start;assert.equal(stops,1);
 });
+
+test('hands-free microphone stays muted while responding and resumes after playback',async()=>{
+ const messages=[],statuses=[],track={enabled:true,stop(){}};
+ const v=new KitchenRealtime({mode:'handsfree',query:()=>({message:'ok'}),status:s=>statuses.push(s),ended(){}});
+ v.stream={getAudioTracks:()=>[track],getTracks:()=>[track]};v.channel={readyState:'open',send:s=>messages.push(JSON.parse(s)),close(){}};
+ const event=e=>v.event(JSON.stringify(e));
+ try{
+  v.ready();assert.equal(track.enabled,true);
+  await event({type:'input_audio_buffer.speech_stopped'});assert.equal(track.enabled,false);
+  await event({type:'response.created',response:{id:'a'}});
+  await event({type:'output_audio_buffer.started',response_id:'a'});
+  await event({type:'input_audio_buffer.speech_started'});assert.equal(track.enabled,false);assert.equal(statuses.at(-1),'Speaking…');
+  await event({type:'response.done',response:{id:'a',status:'completed',output:[{type:'message',content:[{type:'output_audio'}]}]}});
+  assert.equal(track.enabled,false);
+  await event({type:'output_audio_buffer.stopped',response_id:'a'});assert.equal(track.enabled,true);assert.equal(statuses.at(-1),'Listening…');
+ }finally{v.stop();}
+});
+test('tap to talk sends no live mic between explicit turns and commits only after send',async()=>{
+ const messages=[],track={enabled:true,stop(){}},v=new KitchenRealtime({mode:'tap',status(){},ended(){}});
+ v.stream={getAudioTracks:()=>[track],getTracks:()=>[track]};v.channel={readyState:'open',send:s=>messages.push(JSON.parse(s)),close(){}};
+ const event=e=>v.event(JSON.stringify(e));
+ try{
+  v.ready();assert.equal(track.enabled,false);await event({type:'input_audio_buffer.speech_started'});assert.equal(track.enabled,false);
+  v.beginTap();assert.equal(track.enabled,false);assert.equal(messages.at(-1).type,'input_audio_buffer.clear');
+  await event({type:'input_audio_buffer.cleared'});assert.equal(track.enabled,true);assert.equal(v.phase,'recording');
+  v.recordedAt=Date.now()-1000;v.finishTap();assert.equal(track.enabled,false);await new Promise(r=>setTimeout(r,300));assert.equal(messages.at(-1).type,'input_audio_buffer.commit');
+  await event({type:'input_audio_buffer.committed'});assert.equal(messages.at(-1).type,'response.create');
+  await event({type:'response.created',response:{id:'manual'}});
+  await event({type:'response.done',response:{id:'manual',status:'completed',output:[]}});
+  assert.equal(v.phase,'ready');assert.equal(track.enabled,false);
+  v.beginTap();await event({type:'input_audio_buffer.cleared'});v.finishTap();assert.equal(track.enabled,false);assert.equal(messages.at(-1).type,'input_audio_buffer.clear');
+ }finally{v.stop();}
+});
+test('API enables provider noise filtering and offers true manual turn detection',async()=>{
+ const old=global.fetch,key=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY='test-key';let user=0,configs=[];
+ global.fetch=async(url,opts)=>{
+  if(url.includes('/auth/v1/user'))return {ok:true,json:async()=>({id:'voice-mode-'+user})};
+  if(url.includes('/household_members'))return {ok:true,json:async()=>[{household_id:kitchen}]};
+  configs.push(JSON.parse(opts.body.get('session')));return {ok:true,text:async()=>sdp};
+ };
+ try{
+  for(const voiceMode of ['handsfree','tap']){user++;const r=res();await handler({method:'POST',headers:{authorization:'Bearer token'},body:{sdp,voiceMode}},r);assert.equal(r.code,200);}
+  assert.equal(configs[0].audio.input.noise_reduction.type,'near_field');assert.equal(configs[0].audio.input.turn_detection.interrupt_response,false);assert.ok(configs[0].audio.input.turn_detection.threshold>=.8);assert.ok(configs[0].audio.input.turn_detection.silence_duration_ms>=1000);
+  assert.equal(configs[1].audio.input.turn_detection,null);
+  const r=res();await handler({method:'POST',headers:{authorization:'Bearer token'},body:{sdp,voiceMode:'other'}},r);assert.equal(r.code,400);
+ }finally{global.fetch=old;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});

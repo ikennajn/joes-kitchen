@@ -187,3 +187,10 @@
 @media(max-width:800px){.bi-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.bi-kpi strong{font-size:26px}}
 @media(max-width:600px){.bi-dashboard{gap:12px}.bi-chart-grid{grid-template-columns:minmax(0,1fr);gap:12px}.bi-kpi-grid{gap:8px}.bi-kpi{padding:13px 11px;min-height:104px}.bi-kpi strong{font-size:clamp(20px,6.3vw,26px)}.bi-toolbar{gap:8px}.bi-controls{gap:5px}.bi-controls .tabs button{min-height:40px;padding:6px 9px}.bi-refresh{font-size:12px}.bi-card{padding:15px 14px;gap:12px}.bi-chart{height:138px}.bi-columns{gap:2px}.bi-legend-row{font-size:13px}.bi-card-head h2{font-size:16px}}
 @media(max-width:360px){.bi-toolbar{align-items:start;flex-direction:column}.bi-kpi strong{font-size:21px}.bi-card{padding:13px 12px}.bi-legend-row{column-gap:6px}}
+
+/* Compact mode choice; no additional navigation or persistent settings panel. */
+.voice-mode{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--jk-border,#41413e);border-radius:11px;padding:3px;gap:3px}
+.voice-mode button{min-height:44px;border:0;border-radius:8px;color:var(--jk-muted,#b2afa8)}
+.voice-mode button.selected{background:rgba(217,142,143,.16);color:var(--jk-accent,#d98e8f);font-weight:600}
+.voice-orb button:disabled{opacity:.45;cursor:default}
+.voice-end{min-height:44px;align-self:center}

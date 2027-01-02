@@ -180,6 +180,16 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({voiceApply:tripId});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Stock, purchase expense and verified ingredient cost recorded/);
   click({voiceExample:'How much rice do I have?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Recorded stock<\/span><strong>30 lb/);
   click({voiceExample:'Financials last 7 days'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$146.50/);
+  click({voiceExample:'start recipe for Demo pepper sauce'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/data-result-module="recipe-capture"/);assert.match(screen.innerHTML,/Still needed: Yield, Ingredients, Method/);
+  click({voiceExample:'makes 4 portions'});await new Promise(r=>setTimeout(r,0));
+  click({voiceExample:'add 2 lb bell peppers'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/bell peppers/);
+  click({voiceExample:'change bell peppers to 3 lb'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/3 lb/);
+  click({voiceExample:'add step Blend peppers until smooth'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Ready to review/);
+  click({voiceAction:'close'});click({voiceAction:'open'});assert.match(screen.innerHTML,/Demo pepper sauce/);
+  click({recipeCaptureAction:'prepare'});assert.match(screen.innerHTML,/data-review-module="recipe_draft"/);assert.match(screen.innerHTML,/3 lb/);assert.match(screen.innerHTML,/Blend peppers until smooth/);
+  const recipeReview=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(recipeReview);
+  click({voiceApply:recipeReview});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Saved/);assert.doesNotMatch(screen.innerHTML,/data-result-module="recipe-capture"/);
+
 
 
  }finally{Object.assign(globalThis,previous)}
