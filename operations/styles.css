@@ -97,3 +97,13 @@
 .prep-stock-form{margin:6px 0}
 .prep-raw{display:grid;gap:8px;border-top:1px solid var(--jk-line);padding-top:10px}
 .shared-prep .disclose-label{min-width:0}
+
+.daily-plan .row-actions{margin-top:6px}
+.schedule-card>p{margin:8px 0}
+.schedule-card .disclosure-body{padding:4px 11px}
+.schedule-step label{min-height:40px;cursor:pointer;align-items:flex-start}
+.schedule-step input{margin-top:3px}
+.schedule-step label>div,.schedule-step>div{min-width:0;overflow-wrap:anywhere}
+.schedule-step .muted{margin-top:4px}
+.schedule-action{min-height:44px}
+.schedule-done{color:var(--jk-green);flex-shrink:0;width:19px;text-align:center}
