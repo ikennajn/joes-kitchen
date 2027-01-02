@@ -36,3 +36,25 @@ export function ingredientPlan(lines,maps,recipes,versions,ingredients){
 export function shortage(required,onHand){if(onHand===null||onHand===undefined||onHand==='')return null;const quantity=Number(onHand);return Number.isFinite(quantity)&&quantity>=0?nround(Math.max(0,required-quantity)):null;}
 export const workflow=['confirmed','preparing','ready','out_for_delivery','delivered'];
 export function messageFor(o){const d=activeDate(o)||'your scheduled date';return {confirmed:`Your Joe’s Kitchen order is confirmed for ${d}.`,preparing:'We’re preparing your Joe’s Kitchen order.',ready:'Your meals have been prepared and packaged.',out_for_delivery:'Your order is on its way!',delivered:'Your order has been delivered. Thank you for choosing Joe’s Kitchen!'}[o.workflow_status]||'Order update pending.';}
+
+// Guide snapshots are draft versions in the existing private recipe database.
+// They are NEVER used by ingredientPlan until a separate approved recipe is published and linked.
+export function guideDrafts(versions){
+ return versions.filter(v=>v.status==='draft'&&String(v.description||'').startsWith('Guide 2027-01-01 | ')).map(v=>{
+  const [marker,title,variant,factor,mode]=v.description.split(' | ');
+  return {...v,title,variant,factor:Number(factor),mode,review:String(v.notes||'').split('\n')[0].replace(/^REVIEW: /,'')};
+ }).filter(v=>v.title&&v.variant&&Number.isFinite(v.factor)&&v.factor>0&&['linear','batch','unresolved'].includes(v.mode));
+}
+export function guideForLine(line,drafts){
+ if(line.unit!=='portion')return null;
+ const variant=normalize(line.variant)||'regular';
+ const matches=drafts.filter(v=>normalize(v.title)===normalize(line.title)&&normalize(v.variant)===variant);
+ return matches.length===1?matches[0]:null;
+}
+export function guidePreview(draft,quantity,ingredients){
+ const yieldQty=Number(draft.yield_quantity),ordered=Number(quantity);
+ if(draft.mode==='unresolved'||!(yieldQty>0)||!(ordered>0))return {mode:'unresolved',items:[]};
+ const multiplier=draft.mode==='batch'?1:ordered*draft.factor/yieldQty;
+ const items=ingredients.filter(i=>i.recipe_version_id===draft.id).sort((a,b)=>(a.position??0)-(b.position??0)).map(i=>({...i,quantity:nround(Number(i.quantity)*multiplier)}));
+ return {mode:draft.mode,items,batchYield:yieldQty,ordered,multiplier};
+}
