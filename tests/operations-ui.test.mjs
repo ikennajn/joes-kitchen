@@ -171,6 +171,16 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/Stock, purchase expense and verified ingredient cost recorded/);
   click({voiceExample:'How much rice do I have?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Recorded stock<\/span><strong>28 lb/);
   click({voiceExample:'Financials last 7 days'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$122.50/);
+  click({voiceExample:'I bought 2 lb rice for $6 and 3 lb chicken for $12 from Costco'});await new Promise(r=>setTimeout(r,0));
+  assert.match(screen.innerHTML,/data-review-module="purchase_batch"/);assert.match(screen.innerHTML,/\$18.00/);
+  const tripId=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(tripId);
+  click({voiceExample:'and 2 lb bell peppers for $7'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$25.00/);assert.match(screen.innerHTML,/Bell peppers/);
+  click({voiceExample:'actually rice was $5'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$24.00/);
+  assert.equal(screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1],tripId);
+  click({voiceApply:tripId});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Stock, purchase expense and verified ingredient cost recorded/);
+  click({voiceExample:'How much rice do I have?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Recorded stock<\/span><strong>30 lb/);
+  click({voiceExample:'Financials last 7 days'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$146.50/);
+
 
  }finally{Object.assign(globalThis,previous)}
 });

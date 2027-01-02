@@ -154,8 +154,21 @@ export async function saveVoiceCostBasis(db,row,household,previous){
  return result(q.select().single());
 }
 
+// A returned SQL rejection or a missing RPC is definitive; a lost/invalid response is not.
+async function purchaseResult(promise){
+ const {data,error}=await promise;
+ if(error){const e=new Error(error.message);e.purchaseRejected=['P0001','PGRST202','42501','22023','22P02','23502','23505','23514'].includes(error.code);throw e;}
+ return data;
+}
 export async function recordPricedPurchase(db,p){
- const saved=await result(db.rpc('operations_record_priced_purchase',{p_id:p.id,p_item_id:p.itemId,p_quantity:p.quantity,p_unit:p.unit,p_total:p.total,p_date:p.date,p_store:p.store,p_expected_qty:p.before,p_expected_version:p.version,p_expected_pack:p.pack,p_expected_cost_version:p.previous?.updated_at??null}));
+ const saved=await purchaseResult(db.rpc('operations_record_priced_purchase',{p_id:p.id,p_item_id:p.itemId,p_quantity:p.quantity,p_unit:p.unit,p_total:p.total,p_date:p.date,p_store:p.store,p_expected_qty:p.before,p_expected_version:p.version,p_expected_pack:p.pack,p_expected_cost_version:p.previous?.updated_at??null}));
  if(saved?.receipt_id!==p.id||saved?.inventory_item_id!==p.itemId||!saved.already_recorded&&(!Number.isFinite(Number(saved.quantity_after))||Math.abs(Number(saved.quantity_after)-(p.before+p.quantity))>1e-8||Number(saved.total)!==p.total))throw Error('Purchase result could not be verified.');
+ return saved;
+}
+
+export async function recordPurchaseBatch(db,p){
+ const lines=p.lines.map(l=>({item_id:l.itemId,quantity:l.quantity,unit:l.unit,total:l.total,expected_qty:l.before,expected_version:l.version,expected_pack:l.pack,expected_cost_version:l.previous?.updated_at??null}));
+ const saved=await purchaseResult(db.rpc('operations_record_purchase_batch',{p_id:p.id,p_lines:lines,p_date:p.date,p_store:p.store}));
+ if(saved?.receipt_id!==p.id||saved?.count!==p.lines.length||Number(saved.total)!==p.total||(!saved.already_recorded&&(!Array.isArray(saved.items)||saved.items.length!==lines.length||p.lines.some(l=>!saved.items.some(x=>x.inventory_item_id===l.itemId&&Number.isFinite(Number(x.quantity_after))&&Math.abs(Number(x.quantity_after)-(l.before+l.quantity))<=1e-8)))))throw Error('Shopping trip result could not be verified.');
  return saved;
 }

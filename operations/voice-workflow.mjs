@@ -1,8 +1,9 @@
 // Voice command validation and deterministic proposals. No I/O here.
 import * as p from './domain.mjs';
+import {purchaseDraftIntents} from './purchase-batch.mjs';
 import {readIntents,writeIntents} from './assistant-extensions.mjs';
 import {orderRef,recipeChange} from './voice-insights.mjs';
-export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft','priced_purchase',...readIntents,...writeIntents];
+export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft','priced_purchase',...purchaseDraftIntents,...readIntents,...writeIntents];
 const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version','days','price','store'];
 const str=(x,max=120)=>typeof x==='string'&&!!x.trim()&&x.length<=max;
 const qty=(x,min=0)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=1000000;
@@ -36,6 +37,12 @@ export function validateVoiceCommand(a){
  if(['recipe_draft','order_create'].includes(a.intent)){
   if(!Array.isArray(a.items)||!a.items.length||a.items.length>50||a.items.some(i=>!i||typeof i!=='object'||Array.isArray(i)||Object.keys(i).some(k=>!['name','quantity','unit'].includes(k))||!str(i.name)||!qty(i.quantity,0.000001)||!str(i.unit,30)))return null;
  }
+ if(['purchase_batch','purchase_add'].includes(a.intent)){
+  if(!Array.isArray(a.items)||!a.items.length||a.items.length>20||a.items.some(i=>!i||typeof i!=='object'||Array.isArray(i)||Object.keys(i).some(k=>!['name','quantity','unit','total_price'].includes(k))||!str(i.name)||!str(i.unit,30)||!qty(i.quantity,0.000001)||!qty(i.total_price,0.000001)||Math.abs(i.total_price*100-Math.round(i.total_price*100))>0.000001))return null;
+ }
+ if(a.intent==='purchase_correct'&&a.price==null&&a.quantity==null&&!a.store&&!a.date)return null;
+ if(a.intent==='purchase_correct'&&a.quantity!=null&&!qty(a.quantity,0.000001))return null;
+ if(a.intent==='purchase_remove'&&!str(a.name))return null;
  if(a.intent==='quote_draft'){
   if(!Array.isArray(a.items)||!a.items.length||a.items.length>30||a.items.some(i=>!i||typeof i!=='object'||Array.isArray(i)||Object.keys(i).some(k=>!['name','quantity','unit','unit_price'].includes(k))||!str(i.name)||!Number.isInteger(i.quantity)||!qty(i.quantity,1)||!str(i.unit,30)||!qty(i.unit_price)||Math.abs(i.unit_price*100-Math.round(i.unit_price*100))>0.000001))return null;
  }

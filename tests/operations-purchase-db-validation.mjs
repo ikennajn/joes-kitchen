@@ -52,5 +52,30 @@ try{
  assert.equal(Number((await db.query('select current_qty from inventory where id=$1',[ib])).rows[0].current_qty),1);
  await db.exec('drop trigger fail_cost on operations_cost_bases;set role anon');await assert.rejects(()=>call(p3),/permission denied/);
  await role('');await assert.rejects(()=>call(p3),/owner access/);
+ await db.exec('reset role');await db.exec(await readFile(new URL('../operations/purchase-batch-schema.sql',import.meta.url),'utf8'));
+ const ic=id(8);await db.query("insert into inventory(id,household_id,name) values($1,$2,'Chicken')",[ic,a]);
+ const lines=[{item_id:ia,quantity:5,unit:'lb',total:10,expected_qty:26,expected_version:i.updated_at,expected_pack:1,expected_cost_version:basis.updated_at},{item_id:ic,quantity:4,unit:'lb',total:15.75,expected_qty:1,expected_version:'2026-12-30T12:00Z',expected_pack:1,expected_cost_version:null}];
+ const batch=(ref,rows=lines)=>db.query("select operations_record_purchase_batch($1,$2::jsonb,$3,'Costco') as result",[ref,JSON.stringify(rows),date]);
+ await role(member);await assert.rejects(()=>batch(p2),/owner access/);
+ await role(ub);await assert.rejects(()=>batch(p2),/not found/);
+ await role(ua);await assert.rejects(()=>batch(p2,[lines[0],lines[0]]),/Duplicate/);
+ await assert.rejects(()=>batch(p2,[lines[0],{...lines[1],expected_qty:2}]),/changed since review/);
+ // Simulate receipt insert failure after both cost basis writes. The whole transaction must roll back.
+ await db.exec("reset role;create function fail_receipt() returns trigger language plpgsql as $$begin raise exception 'simulated receipt failure';end$$;create trigger fail_receipt before insert on session_receipts for each row execute function fail_receipt();");
+ await role(ua);await assert.rejects(()=>batch(p2),/simulated receipt failure/);
+ assert.equal((await db.query('select count(*)::int as n from operations_cost_bases')).rows[0].n,1);
+ await db.exec('reset role;drop trigger fail_receipt on session_receipts');
+ await role(ua);r=(await batch(p2)).rows[0].result;assert.equal(r.count,2);assert.equal(Number(r.total),25.75);
+ assert.equal((await batch(p2,[...lines].reverse())).rows[0].result.already_recorded,true);
+ await assert.rejects(()=>batch(p2,[{...lines[0],total:11},lines[1]]),/reference already exists/);
+ await db.exec('reset role');
+ assert.equal((await db.query('select count(*)::int as n from session_receipts')).rows[0].n,2);
+ assert.equal((await db.query('select count(*)::int as n from purchase_log')).rows[0].n,3);
+ assert.equal((await db.query('select count(*)::int as n from inventory_transactions')).rows[0].n,3);
+ assert.equal((await db.query('select count(*)::int as n from operations_cost_bases')).rows[0].n,2);
+ assert.equal(Number((await db.query('select total from session_receipts where id=$1',[p2])).rows[0].total),25.75);
+ assert.equal(Number((await db.query('select current_qty from inventory where id=$1',[ia])).rows[0].current_qty),31);
+ assert.equal(Number((await db.query('select current_qty from inventory where id=$1',[ic])).rows[0].current_qty),5);
+ console.log('PASS: one batch receipt for two item updates; duplicate retry, stale review, unauthorized and rollback of costs on receipt failure.');
  console.log('PASS: atomic receipt, purchase log, inventory transaction and cost basis; rollback on late write failure; duplicate retry, stale review, unauthorized and cross-household checks. '+(await db.query('select version()')).rows[0].version);
 }finally{await db.close();}
