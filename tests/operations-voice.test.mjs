@@ -18,7 +18,7 @@ test('realtime endpoint restricts owner and payload and sends only fixed session
   assert.equal(opts.body.get('sdp'),sdp);
   const config=JSON.parse(opts.body.get('session'));
   assert.equal(config.model,'gpt-realtime-2.1-mini');assert.deepEqual(config.output_modalities,['audio']);
-  assert.equal(config.tools.length,1);assert.equal(config.tools[0].name,'kitchen_query');assert.ok(config.tools[0].parameters.properties.intent.enum.includes('low_stock'));assert.match(config.instructions,/always call low_stock/);
+  assert.equal(config.tools.length,1);assert.equal(config.tools[0].name,'kitchen_query');assert.ok(config.tools[0].parameters.properties.intent.enum.includes('low_stock'));assert.match(config.instructions,/always call low_stock/);assert.ok(config.tools[0].parameters.properties.intent.enum.includes('inventory_batch'));assert.ok(config.tools[0].parameters.properties.intent.enum.includes('order_update_batch'));assert.ok(config.tools[0].parameters.properties.changes.items.properties.mode.enum.includes('count'));
   assert.doesNotMatch(JSON.stringify(config),/mock-owner|test-secret-not-real|customer@example/);
   return {ok:providerStatus===200,status:providerStatus,text:async()=>sdp};
  };

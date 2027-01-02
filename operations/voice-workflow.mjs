@@ -1,11 +1,12 @@
 // Voice command validation and deterministic proposals. No I/O here.
 import * as p from './domain.mjs';
+import {batchIntents,batchProposal} from './voice-batch.mjs';
 import {recipeCaptureIntents} from './recipe-capture.mjs';
 import {purchaseDraftIntents} from './purchase-batch.mjs';
 import {readIntents,writeIntents} from './assistant-extensions.mjs';
 import {orderRef,recipeChange} from './voice-insights.mjs';
-export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft','priced_purchase',...recipeCaptureIntents,...purchaseDraftIntents,...readIntents,...writeIntents];
-const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version','days','price','store'];
+export const voiceIntents=['today','shopping','low_stock','orders','recipe','recipe_step','stock','count','inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','business_insights','attention','customer_update','quote_draft','priced_purchase',...batchIntents,...recipeCaptureIntents,...purchaseDraftIntents,...readIntents,...writeIntents];
+const fields=['intent','name','quantity','unit','step','mode','date','status','kind','confirmed','source','items','steps','notes','completed','ingredient','instruction','version','days','price','store','changes'];
 const str=(x,max=120)=>typeof x==='string'&&!!x.trim()&&x.length<=max;
 const qty=(x,min=0)=>typeof x==='number'&&Number.isFinite(x)&&x>=min&&x<=1000000;
 const validDate=x=>str(x,10)&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&!Number.isNaN(Date.parse(x))&&new Date(x+'T12:00:00Z').toISOString().slice(0,10)===x;
@@ -13,6 +14,17 @@ const kinds=['meal_prep','catering','unclassified'];
 const statuses=['confirmed','preparing','ready','out_for_delivery','delivered','cancelled'];
 export function validateVoiceCommand(a){
  if(!a||typeof a!=='object'||Array.isArray(a)||!voiceIntents.includes(a.intent)||Object.keys(a).some(k=>!fields.includes(k)))return null;
+ if(batchIntents.includes(a.intent)){
+  if(Object.keys(a).some(k=>!['intent','changes'].includes(k))||!Array.isArray(a.changes)||a.changes.length<2||a.changes.length>20)return null;
+  for(const c of a.changes){
+   if(!c||typeof c!=='object'||Array.isArray(c))return null;
+   if(a.intent==='inventory_batch'){
+    if(Object.keys(c).some(k=>!['name','quantity','unit','mode'].includes(k))||!str(c.name)||!str(c.unit,30)||!['count','purchase','use','waste'].includes(c.mode)||!qty(c.quantity,c.mode==='count'?0:0.000001))return null;
+   }else if(Object.keys(c).some(k=>!['name','status','date','kind','confirmed'].includes(k))||!validateVoiceCommand({...c,intent:'order_update'}))return null;
+  }
+  return a;
+ }
+ if(a.changes!==undefined)return null;
  for(const [k,max] of [['name',120],['unit',30],['notes',4000],['ingredient',120],['instruction',1200],['store',120]])if(a[k]!=null&&!str(a[k],max))return null;
  if(a.days!=null&&(![7,14,30].includes(a.days)||a.intent==='financials'&&a.days===14))return null;
  if(a.price!=null&&(!qty(a.price,0.000001)||Math.abs(a.price*100-Math.round(a.price*100))>0.000001))return null;
@@ -71,6 +83,7 @@ const orderNumber=orderRef;
 const snap=o=>JSON.stringify([o.updated_at??null,o.kind,o.confirmed,o.workflow_status,p.activeDate(o),o.source_eligible, o.lines]);
 export function voiceProposal(raw,{state,cycle,schedule,shopping,uuid=()=>crypto.randomUUID()}){
  const a=validateVoiceCommand(raw);if(!a)return error('Incomplete or invalid request. Ask for the missing details.');
+ if(batchIntents.includes(a.intent))return batchProposal(a,{state,cycle,schedule,shopping,uuid},voiceProposal);
  if(a.intent==='inventory_adjust'){
   const items=p.matchKitchenName(state.inventory,a.name,i=>i.name);if(items.length!==1)return error(items.length?'Multiple stock items match. Ask which exact item.':'No matching inventory item.');
   const i=items[0],before=Number(i.current_qty),delta=a.mode==='purchase'?a.quantity:-a.quantity;

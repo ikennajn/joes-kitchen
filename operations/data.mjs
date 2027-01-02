@@ -70,6 +70,11 @@ export async function patchVoiceOrder(db,id,version,patch){
  if(version)q=q.eq('updated_at',version);
  return result(q.select().single());
 }
+// Read only the reviewed record immediately before its batch write. RLS still applies.
+export async function readVoiceBatchTarget(db,l){
+ if(l.itemId)return {inventory:[await result(db.from('inventory').select('id,current_qty,unit,updated_at').eq('id',l.itemId).maybeSingle())].filter(Boolean),orders:[]};
+ return {inventory:[],orders:[await result(db.from('operations_orders').select('*').eq('id',l.orderId).maybeSingle())].filter(Boolean)};
+}
 // Existing recipe tables only. Stable IDs make retries safe; incomplete versions retain
 // captured content in notes and are not displayed as completed drafts or made current.
 export async function saveVoiceRecipeDraft(db,p,household){

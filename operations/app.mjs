@@ -1,3 +1,4 @@
+import {batchIntents,isVoiceBatch,voiceBatchConflict,localBatchCommand,batchLineCurrent,executeBatch} from './voice-batch.mjs';
 import {captureRecipe,captureSummary,localRecipeCaptureCommand,recipeCaptureIntents} from './recipe-capture.mjs';
 import {purchaseBatchProposal,localPurchaseDraftCommand,isPurchaseDraft,purchaseDraftIntents} from './purchase-batch.mjs';
 import {purchaseProposal,localPurchaseCommand} from './purchase.mjs';
@@ -305,7 +306,7 @@ function purchaseConflict(a,b){
 function queueVoice(proposal){
  if(voicePending.length>=10)return {message:'Review or discard existing proposals first.'};
  // Two conflicting writes to the same target must be reviewed before another is proposed.
- if(voicePending.some(x=>purchaseConflict(x,proposal)||(x.type===proposal.type||x.itemId&&proposal.itemId&&(x.type==='priced_purchase'||proposal.type==='priced_purchase'))&&((x.itemId&&x.itemId===proposal.itemId)||(x.orderId&&x.orderId===proposal.orderId)||(x.key&&x.key===proposal.key)||(x.recipeId&&x.recipeId===proposal.recipeId)||(x.type==='batch'&&x.cycle===proposal.cycle))))return {message:'A change to that record is already waiting for confirmation. Review it first.'};
+ if(voicePending.some(x=>voiceBatchConflict(x,proposal)||purchaseConflict(x,proposal)||(x.type===proposal.type||x.itemId&&proposal.itemId&&(x.type==='priced_purchase'||proposal.type==='priced_purchase'))&&((x.itemId&&x.itemId===proposal.itemId)||(x.orderId&&x.orderId===proposal.orderId)||(x.key&&x.key===proposal.key)||(x.recipeId&&x.recipeId===proposal.recipeId)||(x.type==='batch'&&x.cycle===proposal.cycle))))return {message:'A change to that record is already waiting for confirmation. Review it first.'};
  voicePending.push(proposal);voiceResult=null;render();return {message:'Change is ready for review. Not saved.',requiresTap:true};
 }
 function voiceContext(){const req=plan(selected());return {state,today,cycle:monday,schedule:currentSchedule(),unmapped:req.unmapped.length,shopping:p.purchaseRows(req.items,state.inventory,usableChecks(),monday)};}
@@ -322,6 +323,23 @@ async function applyVoiceProposal(id,manual=false){
    attempted=true;
    if(demo){i.current_qty=r.type==='count'?r.quantity:r.before+r.delta;i.quantity_source=r.type==='count'?'counted':'estimated';i.updated_at=new Date().toISOString();}
    else if(r.type==='count')await data.recordInventoryCount(db,r.itemId,r.quantity);else await data.recordVoiceAdjustment(db,r);
+  }else if(isVoiceBatch(r)){
+   const verify=async(l,immediate)=>batchLineCurrent(l,!demo&&immediate?await data.readVoiceBatchTarget(db,l):state,orderSnapshot);
+   const write=async l=>{
+    if(l.itemId){
+     const i=state.inventory.find(x=>x.id===l.itemId);
+     if(demo)Object.assign(i,{current_qty:l.type==='count'?l.quantity:l.before+l.delta,quantity_source:l.type==='count'?'counted':'estimated',updated_at:new Date().toISOString()});
+     else if(l.type==='count')await data.recordInventoryCount(db,l.itemId,l.quantity);else await data.recordVoiceAdjustment(db,l);
+    }else if(demo)Object.assign(getOrder(l.orderId),l.patch,{updated_at:new Date().toISOString()});
+    else await data.patchVoiceOrder(db,l.orderId,l.version,l.patch);
+   };
+   const result=await executeBatch(r.lines,verify,write);
+   voicePending=voicePending.filter(x=>x.id!==id);
+   const rows=[...result.saved.map(name=>({name,value:'Saved'})),...(result.failed?[{name:result.failed,value:result.uncertain?'Unverified':'Changed since review'}]:[])];
+   const note=result.failed?'Stopped. '+result.notAttempted+' not attempted. '+(result.uncertain?'Check the current record before retrying the unverified change.':'Ask again for any remaining changes.'):'All reviewed changes saved.';
+   voiceResult={title:result.failed?'Batch stopped':'Changes saved',text:result.saved.length+' of '+r.lines.length+' changes verified. '+note,presentation:{kind:'report',metrics:[{label:'Saved',value:result.saved.length},{label:'Not attempted',value:result.notAttempted}],rows,note:note+(r.type==='order_update_batch'?' Operations only. No Shopify changes or customer messages.':'')}};
+   if(!demo){try{state=await data.loadData(db);}catch{setBanner('Changes reported above. Refresh the app to view the latest records.');}}
+   return;
   }else if(r.type==='purchase_batch'){
    if(demo){
     for(const l of r.lines){const i=state.inventory.find(x=>x.id===l.itemId),prior=(state.costBases||[]).find(b=>b.inventory_item_id===l.itemId)||null;
@@ -422,7 +440,7 @@ async function askKitchen(text,spoken=false){
  voiceText=String(text||'').trim().slice(0,500);if(!voiceText)return;
  const gen=++voiceGeneration;voiceStatus='Thinking…';voiceResult=null;render();
  try{
-  let intent=localRecipeCaptureCommand(voiceText,!!recipeCapture)||localPurchaseDraftCommand(voiceText)||localPurchaseCommand(voiceText)||localAssistantCommand(voiceText);
+  let intent=localBatchCommand(voiceText)||localRecipeCaptureCommand(voiceText,!!recipeCapture)||localPurchaseDraftCommand(voiceText)||localPurchaseCommand(voiceText)||localAssistantCommand(voiceText);
   if(!intent&&/^(what needs attention|what should i prioritize)\??$/i.test(voiceText))intent={intent:'attention'};
   const m=voiceText.match(/^(add|use|waste)\s+(\d+(?:\.\d+)?)\s+([a-z]+)\s+(?:of\s+)?(.+)$/i),o=voiceText.match(/^mark\s+(#?(?:\d+|DEMO-\d+))\s+(ready|preparing|delivered|out for delivery|cancelled)$/i);
   if(!intent&&(m||o)&&!(recipeCapture&&m&&m[1].toLowerCase()==='add'))intent=m?{intent:'inventory_adjust',mode:({add:'purchase',use:'use',waste:'waste'})[m[1].toLowerCase()],quantity:Number(m[2]),unit:m[3],name:m[4]}:{intent:'order_update',name:o[1],status:o[2].toLowerCase().replaceAll(' ','_')};
@@ -462,7 +480,7 @@ function liveKitchenQuery(a){
   const outcome=purchaseBatchProposal(a,voiceContext(),prior);
   if(outcome.review){voicePending=[outcome.review,...voicePending.filter(x=>x.id!==outcome.review.id)];voiceResult=null;render();const r=outcome.review,lines=r.type==='purchase_batch'?r.lines:[r];return {message:outcome.message,items:lines.map(l=>({name:l.title,quantity:l.quantity,unit:l.unit,total:l.total})),total:r.total,date:r.date,store:r.store};}
   if(outcome.proposal){
-   if(voicePending.some(x=>x.id!==prior?.id&&purchaseConflict(x,outcome.proposal)))return {message:'A conflicting item change is already waiting for confirmation. Review it first.'};
+   if(voicePending.some(x=>x.id!==prior?.id&&(voiceBatchConflict(x,outcome.proposal)||purchaseConflict(x,outcome.proposal))))return {message:'A conflicting item change is already waiting for confirmation. Review it first.'};
    if(!prior&&voicePending.length>=10)return {message:'Review existing proposals first.'};
    voicePending=[outcome.proposal,...voicePending.filter(x=>x.id!==prior?.id)];voiceResult=null;render();return {message:outcome.message,requiresTap:true};
   }
@@ -479,7 +497,7 @@ function liveKitchenQuery(a){
 
  if(a.intent==='quote_draft'){const q=cateringQuote(a);if(!q)return {message:'Quote is too large or invalid. Review the prices.'};voiceResult={title:'Catering estimate',text:q.text,action:'copy-quote',presentation:{kind:'quote',quote:q}};render();return {message:'Estimate prepared for review. Food subtotal: $'+(q.totalCents/100).toFixed(2)+'. No taxes or delivery added. Not sent or saved.'};}
  if(['business_insights','attention'].includes(a.intent)){const m=insightsData(),items=attentionItems(m);voiceResult={title:a.intent==='attention'?'Needs attention':'Business insights',text:a.intent==='attention'?(items.join('; ')||'No flagged work in this plan.'):'Recorded history: '+m.historicalOrders+' orders and '+m.historicalPortions+' portions over '+m.observedWeeks+' observed weeks. Next Monday: '+m.plannedPortions+' portions. Open Business insights for Shopify net payments and verified cost estimates.',action:'insights',presentation:{kind:'insights',summary:m,items,attentionOnly:a.intent==='attention'}};render();return {message:voiceResult.text,summary:m};}
- if(['inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','customer_update'].includes(a.intent)){
+ if([...batchIntents,'inventory_adjust','order_lookup','order_update','order_create','batch_ready','task_update','stock_check','recipe_draft','recipe_ingredient_edit','recipe_step_edit','recipe_publish','customer_update'].includes(a.intent)){
   if(busy)return {message:'A review is being saved. Please wait.'};
   const outcome=voiceProposal(a,voiceContext());
   if(outcome.proposal){const queued=queueVoice(outcome.proposal);return {...queued,message:queued.requiresTap?outcome.message:queued.message};}

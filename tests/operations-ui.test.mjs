@@ -180,6 +180,15 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({voiceApply:tripId});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Stock, purchase expense and verified ingredient cost recorded/);
   click({voiceExample:'How much rice do I have?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Recorded stock<\/span><strong>30 lb/);
   click({voiceExample:'Financials last 7 days'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/\$146.50/);
+  click({voiceExample:'count 31 lb rice and 4 lb chicken'});await new Promise(r=>setTimeout(r,0));
+  assert.match(screen.innerHTML,/data-review-module="inventory_batch"/);assert.match(screen.innerHTML,/Confirm 2 changes/);
+  let bulk=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(bulk);
+  click({voiceApply:bulk});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/All reviewed changes saved/);
+  click({voiceExample:'How much rice do I have?'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Recorded stock<\/span><strong>31 lb/);
+  click({voiceExample:'mark #DEMO-02 and #DEMO-03 ready'});await new Promise(r=>setTimeout(r,0));
+  assert.match(screen.innerHTML,/data-review-module="order_update_batch"/);
+  bulk=screen.innerHTML.match(/data-voice-apply="([^"]+)"/)?.[1];assert.ok(bulk);
+  click({voiceApply:bulk});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/All reviewed changes saved/);
   click({voiceExample:'start recipe for Demo pepper sauce'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/data-result-module="recipe-capture"/);assert.match(screen.innerHTML,/Still needed: Yield, Ingredients, Method/);
   click({voiceExample:'makes 4 portions'});await new Promise(r=>setTimeout(r,0));
   click({voiceExample:'add 2 lb bell peppers'});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/bell peppers/);
