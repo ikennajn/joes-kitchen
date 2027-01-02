@@ -109,3 +109,68 @@ export function sharedPrepPlan(lines,versions,ingredients,checks,date){
  }
  return {rows,uncovered,matched:matched.length-uncovered.length};
 }
+
+// Order-driven weekly checklist. Completion belongs to the selected cycle and
+// the actual work it represented; an order-quantity change reopens affected work.
+function scheduleFingerprint(value){
+ const s=JSON.stringify(value);let a=2166136261,b=2246822519;
+ for(let i=0;i<s.length;i++){const n=s.charCodeAt(i);a=Math.imul(a^n,16777619);b=Math.imul(b^n,3266489917);}
+ return (a>>>0).toString(16).padStart(8,'0')+(b>>>0).toString(16).padStart(8,'0');
+}
+export function productionSchedule({cycle,today,orders=[],versions=[],ingredients=[],links=[],recipes=[],checks=[],tasks=[]}){
+ const active=mealCycle(orders,cycle),lines=aggregateLines(active),drafts=guideDrafts(versions),shared=sharedPrepPlan(lines,versions,ingredients,checks,cycle),purchase=ingredientPlan(lines,links,recipes,versions,ingredients);
+ const days=[-4,-3,-1,0].map(n=>addDays(cycle,n)),groups=days.map(date=>({date,tasks:[]}));
+ const [thu,fri,sun,mon]=days;
+ const lineSig=l=>[l.key,l.title,l.variant,l.quantity,guideForLine(l,drafts)?.id||null,links.find(m=>m.line_key===l.key)?.recipe_id||null,recipes.find(r=>r.id===links.find(m=>m.line_key===l.key)?.recipe_id)?.current_version_id||null];
+ const signature=ls=>ls.map(lineSig).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+ const roster=active.map(o=>[o.id,o.lines.map(l=>[l.key,l.quantity,l.variant||'']).sort((a,b)=>String(a[0]).localeCompare(String(b[0]))) ]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
+ const qty=(n,u)=>Number(n).toLocaleString('en-US',{maximumFractionDigits:2})+' '+u;
+ const add=(date,id,title,detail,nav,kind,identity=[],autoDone=false)=>{
+  const key='schedule:v1:'+id+':'+scheduleFingerprint(identity);
+  const done=kind==='manual'?tasks.some(t=>t.cycle_date===cycle&&t.task_key===key&&t.completed===true):autoDone;
+  groups.find(g=>g.date===date).tasks.push({key,id,date,title,detail,nav,kind,done});
+ };
+ const manual=(date,id,title,detail,nav,identity)=>add(date,id,title,detail,nav,'manual',identity);
+ const action=(date,id,title,detail,nav)=>add(date,id,title,detail,nav,'action');
+ add(thu,'cutoff','Meal prep order cutoff','Thursday at 11:59 PM Pacific','orders','milestone',[],today>thu);
+ if(!lines.length)return {groups:groups.filter(g=>g.tasks.length),tasks:groups.flatMap(g=>g.tasks),activeOrders:active.length,portions:0};
+ const allSig=signature(lines),portions=lines.reduce((n,l)=>n+l.quantity,0);
+ manual(fri,'roster','Confirm delivery roster',active.length+' orders · '+portions+' portions','orders',roster);
+ if(purchase.unmapped.length)action(fri,'recipes','Review recipe links',purchase.unmapped.length+' menu item(s) need an approved recipe or yield.','production');
+ const missingChecks=purchase.items.filter(i=>shortage(i.quantity,checks.find(c=>c.plan_date===cycle&&c.ingredient_key===i.key)?.quantity)===null).length;
+ const componentChecks=shared.rows.filter(c=>!c.optional&&!c.blocked.length&&(c.make===null||c.rawNeeded>0&&c.rawShortage===null)).length;
+ if(missingChecks+componentChecks>0)action(fri,'stock','Check available stock',componentChecks+' shared component(s) · '+missingChecks+' approved ingredient(s) to check','shopping');
+ const uncertainBatches=shared.uncovered.filter(l=>l.reason==='Choose batch size');
+ if(uncertainBatches.length)manual(fri,'batch-review','Choose reference batch sizes',uncertainBatches.map(l=>l.title).join(', ')+' · confirm actual demand before preparing','production',signature(uncertainBatches));
+ manual(fri,'shopping','Review and finish shopping',purchase.unmapped.length?'Draft requirements only; resolve missing recipe amounts before relying on the list.':'Check your purchasing list and confirm supplies.','shopping',allSig);
+ // Guide-specific prep is proposed for the day before; no storage/shelf-life assumptions.
+ const forTitles=ts=>lines.filter(l=>ts.includes(normalize(l.title)));
+ const addPrep=(id,title,ls,detail)=>{if(ls.length)manual(sun,id,title,detail+' · '+ls.map(l=>l.title).join(', '),'production',signature(ls));};
+ for(const c of shared.rows.filter(c=>!c.optional&&!c.blocked.length)){
+  if(c.make===null)continue;
+  if(c.make>0)manual(sun,'component-'+c.key,'Prepare '+c.name.toLowerCase(),qty(c.make,c.unit)+' draft shortage · check the recipe notes first.','production',[c.key,c.required,c.make,c.sources.map(s=>[s.name,s.variant,s.quantity])]);
+ }
+ addPrep('chicken','Prepare chicken and marinades',forTitles(['jollof rice plate','rasta pasta plate','butter wrap plate']),'Confirm prep and storage timing; keep components separate as needed');
+ addPrep('produce','Prep vegetables and sauces',forTitles(['rasta pasta plate','beef alfredo plate','the efo plate','the ofada plate','goatmeat stirfry plate','the seafood plate','butter wrap plate','jollof rice plate']),'Use your approved recipe amounts');
+ const jars=shared.rows.filter(c=>c.optional);
+ if(jars.length)manual(sun,'jars','Check optional spice jars',jars.map(c=>c.name+' · '+qty(c.required,c.unit)).join(' / ')+' · use instead of individual dry spices','production',jars.map(c=>[c.key,c.required]));
+ const healthy=lines.filter(l=>normalize(l.variant)==='healthy');
+ addPrep('healthy','Review Healthy recipe prep',healthy,'Confirm the correct variant before prepping');
+ const rank=['jollof rice plate','the efo plate','the ofada plate','goatmeat stirfry plate','rasta pasta plate','beef alfredo plate','the seafood plate','butter wrap plate'];
+ const buckets=new Map();
+ for(const l of lines){const k=normalize(l.title),arr=buckets.get(k)||[];arr.push(l);buckets.set(k,arr);}
+ const ordered=[...buckets.entries()].sort(([a],[b])=>{const i=rank.indexOf(a),j=rank.indexOf(b);return (i<0?rank.length:i)-(j<0?rank.length:j)||a.localeCompare(b);});
+ for(const [key,ls] of ordered){
+  const info=ls.map(l=>l.quantity+' '+(l.variant||'Regular')).join(' · ');
+  const note=key==='jollof rice plate'?' · confirm base batch and goat stock first':key==='the efo plate'||key==='the ofada plate'?' · use shared prepared meats as planned':key==='rasta pasta plate'?' · choose jar or individual spices':'';
+  manual(mon,'cook-'+scheduleFingerprint(key),'Cook '+ls[0].title,info+note,'production',signature(ls));
+ }
+ manual(mon,'pack','Portion and label orders',portions+' portions · verify against '+active.length+' delivery orders','fulfillment',roster);
+ action(mon,'fulfill','Review delivery statuses','Use Fulfillment to track each order; no status is changed by the checklist.','fulfillment');
+ return {groups:groups.filter(g=>g.tasks.length),tasks:groups.flatMap(g=>g.tasks),activeOrders:active.length,portions};
+}
+export function dailySchedule(schedule,today,limit=3){
+ const pending=schedule.tasks.filter(t=>!t.done),due=pending.filter(t=>t.date<=today),future=pending.filter(t=>t.date>today);
+ const nextDate=future[0]?.date;
+ return {due:due.length,items:(due.length?due:future.filter(t=>t.date===nextDate)).slice(0,limit),nextDate:due.length?null:nextDate||null};
+}
