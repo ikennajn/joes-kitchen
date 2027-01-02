@@ -32,3 +32,25 @@ test('Shopify rejection after a successful page does not send partial order data
  const r=res();await handler(authenticated,r);assert.equal(r.code,502);assert.equal(r.payload.code,'ACCESS_DENIED');assert.match(r.payload.message,/protected customer data/);assert.equal(r.payload.orders,undefined);
  });
 });
+
+const kitchen='bfaa0845-3c7e-46d6-99e0-52a9244384ae';
+const localOrder='00000000-0000-4000-8000-000000000001',shopifyOrder='gid://shopify/Order/123';
+async function withCustomerMock({household=kitchen,rows=[{source_key:shopifyOrder+':meal_prep'}],shopify},fn){
+ const before=global.fetch,keys=['SHOPIFY_SHOP_DOMAIN','SHOPIFY_API_VERSION','SHOPIFY_ADMIN_ACCESS_TOKEN','SHOPIFY_CLIENT_ID','SHOPIFY_CLIENT_SECRET'],old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ Object.assign(process.env,{SHOPIFY_SHOP_DOMAIN:'example.myshopify.com',SHOPIFY_API_VERSION:'2026-10',SHOPIFY_ADMIN_ACCESS_TOKEN:'test-token'});delete process.env.SHOPIFY_CLIENT_ID;delete process.env.SHOPIFY_CLIENT_SECRET;
+ const calls=[];global.fetch=async(url,opts)=>{calls.push(url);if(url.includes('/auth/v1/user'))return{ok:true,json:async()=>({id:'owner'})};if(url.includes('/rest/v1/household_members'))return{ok:true,json:async()=>[{household_id:household}]};if(url.includes('/rest/v1/operations_orders')){const q=new URL(url).searchParams;assert.equal(q.get('id'),'eq.'+localOrder);assert.equal(q.get('household_id'),'eq.'+kitchen);assert.equal(q.get('source'),'eq.shopify');return{ok:true,json:async()=>rows};}assert.ok(url.endsWith('/graphql.json'));const payload=JSON.parse(opts.body);assert.match(payload.query,/OpsCustomer/);assert.deepEqual(payload.variables,{id:shopifyOrder});return{ok:true,json:async()=>shopify};};
+ try{await fn(calls)}finally{global.fetch=before;for(const key of keys)if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];}
+}
+const detailsRequest={...authenticated,body:{action:'customer',orderId:localOrder}};
+test('customer lookup is restricted to the verified kitchen owner and local order',async()=>{
+ await withCustomerMock({household:'other-kitchen'},async calls=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,404);assert.equal(calls.length,2);});
+ await withCustomerMock({rows:[]},async calls=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,404);assert.ok(!calls.some(x=>x.endsWith('/graphql.json')));});
+ await withCustomerMock({rows:[{source_key:'malformed:meal_prep'}]},async calls=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,404);assert.ok(!calls.some(x=>x.endsWith('/graphql.json')));});
+});
+test('customer lookup returns only needed contact fields, no credentials or billing details',async()=>{
+ await withCustomerMock({shopify:{data:{order:{id:shopifyOrder,email:'sample@example.com',phone:null,shippingAddress:{name:'Sample customer',phone:'555-0100',address1:'Sample street',city:'Seattle',provinceCode:'WA',zip:'00000',country:'United States'},billingAddress:{name:'Private billing name'}}}}},async()=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,200);assert.equal(r.headers['Cache-Control'],'no-store');assert.deepEqual(r.payload.customer,{recipient:'Sample customer',email:'sample@example.com',phone:'555-0100',address:['Sample street','Seattle WA 00000','United States']});assert.doesNotMatch(JSON.stringify(r.payload),/test-token|Private billing name/);});
+});
+test('missing customer fields are returned as missing, not inferred; denied access returns no partial data',async()=>{
+ await withCustomerMock({shopify:{data:{order:{id:shopifyOrder,email:null,phone:null,shippingAddress:null}}}},async()=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,200);assert.deepEqual(r.payload.customer,{recipient:null,email:null,phone:null,address:[]});});
+ await withCustomerMock({shopify:{errors:[{message:'Access denied',extensions:{code:'ACCESS_DENIED'}}],data:{order:{id:shopifyOrder,email:'sample@example.com'}}}},async()=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,403);assert.equal(r.payload.customer,undefined);assert.match(r.payload.message,/Level 2/);});
+});
