@@ -136,3 +136,23 @@ test('receipt OCR suggestions require review, cannot invent pack quantity or acc
  assert.equal(p.receiptReady(rows.map(l=>({...l,action:'skip'})),inv),false);
  assert.throws(()=>p.receiptReviewItems([],'',inv));
 });
+test('voice routing uses bounded intent schema, ambiguity and explicit units',()=>{
+ assert.deepEqual(p.kitchenIntent('How much rice do I have?'),{intent:'stock',name:'rice'});
+ assert.deepEqual(p.kitchenIntent('Scale Rasta pasta for 12 portions'),{intent:'recipe',name:'Rasta pasta',quantity:12,unit:'portions'});
+ assert.deepEqual(p.kitchenIntent('I have 2 bags of rice'),{intent:'count',name:'rice',quantity:2,unit:'bags'});
+ assert.equal(p.validKitchenIntent({intent:'delete',name:'rice'}),null);
+ assert.equal(p.validKitchenIntent({intent:'count',name:'rice',quantity:2}),null);
+ assert.equal(p.validKitchenIntent({intent:'count',name:'rice',quantity:-1,unit:'bags'}),null);
+ assert.equal(p.sameKitchenUnit('bag','bags'),true);
+ assert.equal(p.sameKitchenUnit('bags','ct'),false);
+ assert.equal(p.matchKitchenName([{name:'Rice'},{name:'Fried rice'}],'rice',i=>i.name).length,1);
+ assert.equal(p.matchKitchenName([{name:'Brown rice'},{name:'White rice'}],'rice',i=>i.name).length,2);
+});
+test('recipe library separates published amounts and guide batch references',()=>{
+ const recipes=[{id:'r',name:'Rice',current_version_id:'v'}],versions=[{id:'v',recipe_id:'r',status:'published',yield_quantity:4,yield_unit:'portions'},{id:'g',recipe_id:'r',status:'draft',description:'Guide 2027-01-01 | Rice Plate | Chicken | 1 | batch',yield_quantity:10,yield_unit:'portions'}];
+ const items=[{recipe_version_id:'v',ingredient_name:'rice',quantity:200,unit:'g'},{recipe_version_id:'g',ingredient_name:'rice',quantity:300,unit:'g'}];
+ const entries=p.recipeLibrary(recipes,versions);
+ assert.equal(entries.length,2);
+ assert.equal(p.recipeAmounts(entries.find(e=>e.id==='v'),8,items).items[0].quantity,400);
+ assert.equal(p.recipeAmounts(entries.find(e=>e.id==='g'),20,items).items[0].quantity,300);
+});
