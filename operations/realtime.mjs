@@ -1,14 +1,10 @@
+import {validateVoiceCommand} from './voice-workflow.mjs';
 // Live voice only after a deliberate tap. No background recording or customer queries.
 // Fixed 5-minute session and 90-second inactivity guard are client safeguards, not billing caps.
 export const SESSION_MS=300000,IDLE_MS=90000;
 export function parseTool(item){
- if(item?.type!=='function_call'||item.name!=='kitchen_query'||typeof item.call_id!=='string'||item.call_id.length>200||typeof item.arguments!=='string'||item.arguments.length>2000)return null;
- try{const a=JSON.parse(item.arguments);if(!a||Array.isArray(a)||!['today','shopping','orders','recipe','recipe_step','stock','count'].includes(a.intent)||Object.keys(a).some(k=>!['intent','name','quantity','unit','step'].includes(k)))return null;
- if(a.name!=null&&(typeof a.name!=='string'||a.name.length>120))return null;
- if(a.unit!=null&&(typeof a.unit!=='string'||a.unit.length>30))return null;
- if(a.quantity!=null&&(typeof a.quantity!=='number'||!Number.isFinite(a.quantity)||a.quantity<0||a.quantity>1000000))return null;
- if(a.intent==='recipe_step'&&(!Number.isInteger(a.step)||a.step<1||a.step>200))return null;
- return a;}catch{return null;}
+ if(item?.type!=='function_call'||item.name!=='kitchen_query'||typeof item.call_id!=='string'||item.call_id.length>200||typeof item.arguments!=='string'||item.arguments.length>45000)return null;
+ try{return validateVoiceCommand(JSON.parse(item.arguments));}catch{return null;}
 }
 export class KitchenRealtime{
  constructor({connect,query,status,ended,env=globalThis}){Object.assign(this,{connect,query,status,ended,env});this.closed=false;this.seen=new Set();this.calls=0;}
