@@ -61,3 +61,37 @@ test('shared batches, unknown yields and optional spice jars remain separate and
  assert.equal(get('broth').required,12);assert.equal(get('broth').batches,2);assert.equal(get('broth').rawNeeded,200);assert.equal(get('broth').sources[0].estimated,true);
  assert.equal(get('tripe').rawNeeded,null);assert.equal(get('stock').make,null);assert.equal(get('stock').blocked.length,1);assert.equal(get('jar').required,2);assert.equal(get('jar').optional,true);
 });
+
+test('weekly schedule uses Pacific delivery-cycle days, real demand, and date-scoped completion',()=>{
+ const monday='2027-01-04',today='2027-01-01';
+ const order=(id,lines,kind='meal_prep',extras={})=>({id,kind,assigned_date:monday,lines,confirmed:true,source_eligible:true,workflow_status:'confirmed',...extras});
+ const line=(key,title,quantity,variant='Regular')=>({key,title,quantity,variant,unit:'portion'});
+ const orders=[order('a',[line('rasta','Rasta Pasta Plate',3)]),order('b',[line('jollof','Jollof Rice Plate',2,'Chicken')]),order('c',[line('efo','The Efo Plate',1)]),order('d',[line('other','Catering tray',100)],'catering'),order('e',[line('bad','Cancelled dish',100)],'meal_prep',{workflow_status:'cancelled'})];
+ const schedule=p.productionSchedule({cycle:monday,today,orders});
+ assert.equal(schedule.portions,6);assert.equal(schedule.activeOrders,3);
+ assert.deepEqual(schedule.groups.map(g=>g.date),['2026-12-31','2027-01-01','2027-01-03','2027-01-04']);
+ assert.equal(schedule.tasks.find(t=>t.id==='cutoff').done,true);
+ const daily=p.dailySchedule(schedule,today);assert.equal(daily.items[0].id,'roster');assert.ok(daily.items.length<=3);
+ const cook=schedule.tasks.filter(t=>t.id.startsWith('cook-'));
+ assert.deepEqual(cook.map(t=>t.title),['Cook Jollof Rice Plate','Cook The Efo Plate','Cook Rasta Pasta Plate']);
+ const rasta=cook.at(-1),checked={cycle_date:monday,task_key:rasta.key,completed:true};
+ assert.equal(p.productionSchedule({cycle:monday,today,orders,tasks:[checked]}).tasks.find(t=>t.key===rasta.key).done,true);
+ assert.equal(p.productionSchedule({cycle:monday,today,orders,tasks:[{...checked,cycle_date:'2027-01-11'}]}).tasks.find(t=>t.key===rasta.key).done,false);
+ const changed=orders.map(o=>o.id==='a'?{...o,lines:[line('rasta','Rasta Pasta Plate',4)]}:o);
+ const newCook=p.productionSchedule({cycle:monday,today,orders:changed,tasks:[checked]}).tasks.find(t=>t.title===rasta.title);
+ assert.notEqual(newCook.key,rasta.key);assert.equal(newCook.done,false);
+ assert.equal(p.productionSchedule({cycle:monday,today,orders:[]}).tasks.length,1);
+ assert.equal(p.productionSchedule({cycle:monday,today:'2026-12-31',orders}).tasks.find(t=>t.id==='cutoff').done,false);
+});
+test('schedule makes stock review actionable and only adds shared prep after usable stock is confirmed',()=>{
+ const cycle='2027-01-04',today='2027-01-01';
+ const orders=[{id:'a',kind:'meal_prep',assigned_date:cycle,confirmed:true,source_eligible:true,workflow_status:'confirmed',lines:[{key:'plate',title:'Sample Plate',variant:'Regular',quantity:2,unit:'portion'}]}];
+ const versions=[{id:'d',status:'draft',description:'Guide 2027-01-01 | Sample Plate | Regular | 1 | linear',yield_quantity:2},{id:'c',status:'draft',description:'Guide component 2027-01-01 | filling',notes:'COMPONENT: '+JSON.stringify({key:'filling',name:'Filling',unit:'g',mode:'ratio',rules:[{kind:'ingredient',name:'Cooked filling',unit:'g'}],raw:{name:'Raw filling',unit:'g',perUnit:2}})}];
+ const ingredients=[{id:'i',recipe_version_id:'d',ingredient_name:'Cooked filling',quantity:200,unit:'g'}];
+ const input={cycle,today,orders,versions,ingredients};
+ const before=p.productionSchedule(input);assert.ok(before.tasks.some(t=>t.id==='stock'&&t.kind==='action'));assert.ok(!before.tasks.some(t=>t.id==='component-filling'));
+ const prepared={plan_date:cycle,ingredient_key:'guide-prep:filling|g',quantity:50};
+ const after=p.productionSchedule({...input,checks:[prepared]});const prep=after.tasks.find(t=>t.id==='component-filling');assert.equal(prep.date,'2027-01-03');assert.match(prep.detail,/150 g/);
+ const covered=p.productionSchedule({...input,checks:[{...prepared,quantity:200}]});assert.ok(!covered.tasks.some(t=>t.id==='component-filling'));assert.ok(!covered.tasks.some(t=>t.id==='stock'));assert.ok(covered.tasks.some(t=>t.id==='recipes'));
+ const next=p.dailySchedule(before,'2026-12-29');assert.equal(next.nextDate,'2027-01-01');
+});
