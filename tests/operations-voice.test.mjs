@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {KitchenRealtime,parseTool} from '../operations/realtime.mjs';
+const handler=createRequire(import.meta.url)('../api/operations-voice.js');
+const kitchen='bfaa0845-3c7e-46d6-99e0-52a9244384ae';
+const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
+function res(){return {headers:{},setHeader(k,v){this.headers[k]=v},status(c){this.code=c;return this},json(v){this.body=v;return this}}}
+test('realtime endpoint restricts owner and payload and sends only fixed session/SDP',async()=>{
+ const before=global.fetch,key=process.env.OPENAI_API_KEY;
+ process.env.OPENAI_API_KEY='test-secret-not-real';
+ let calls=[],household=kitchen,providerStatus=200;
+ global.fetch=async(url,opts)=>{calls.push({url,opts});
+  if(url.includes('/auth/v1/user'))return {ok:true,json:async()=>({id:'mock-owner'})};
+  if(url.includes('/household_members'))return {ok:true,json:async()=>[{household_id:household}]};
+  assert.equal(url,'https://api.openai.com/v1/realtime/calls');
+  assert.equal(opts.headers.Authorization,'Bearer test-secret-not-real');
+  assert.equal(opts.body.get('sdp'),sdp);
+  const config=JSON.parse(opts.body.get('session'));
+  assert.equal(config.model,'gpt-realtime-2.1-mini');assert.deepEqual(config.output_modalities,['audio']);
+  assert.equal(config.tools.length,1);assert.equal(config.tools[0].name,'kitchen_query');
+  assert.doesNotMatch(JSON.stringify(config),/mock-owner|test-secret-not-real|customer@example/);
+  return {ok:providerStatus===200,status:providerStatus,text:async()=>sdp};
+ };
+ try{
+  let r=res();await handler({method:'GET',headers:{}},r);assert.equal(r.code,405);
+  r=res();await handler({method:'POST',headers:{},body:{sdp}},r);assert.equal(r.code,403);assert.equal(calls.length,0);
+  const req={method:'POST',headers:{authorization:'Bearer session-token'},body:{sdp}};
+  household='other';r=res();await handler(req,r);assert.equal(r.code,403);assert.equal(calls.length,2);
+  household=kitchen;r=res();await handler({...req,body:{sdp,customer:'customer@example.com'}},r);assert.equal(r.code,400);
+  delete process.env.OPENAI_API_KEY;r=res();await handler(req,r);assert.equal(r.code,503);
+  process.env.OPENAI_API_KEY='test-secret-not-real';r=res();await handler(req,r);assert.equal(r.code,200);assert.deepEqual(r.body,{sdp});assert.equal(r.headers['Cache-Control'],'no-store');
+  assert.equal(calls.filter(c=>c.url.startsWith('https://api.openai.com')).length,1);
+  r=res();await handler(req,r);assert.equal(r.code,429);
+ }finally{global.fetch=before;if(key===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=key;}
+});
+const call=(arguments_,id='call_1',name='kitchen_query')=>({type:'function_call',name,call_id:id,arguments:JSON.stringify(arguments_)});
+test('realtime tool input rejects arbitrary actions and invalid values',()=>{
+ assert.deepEqual(parseTool(call({intent:'stock',name:'Rice'})),{intent:'stock',name:'Rice'});
+ for(const v of [{intent:'write'},{intent:'stock',name:'rice',customer:'x'},{intent:'count',quantity:-1},{intent:'count',quantity:'10'},{intent:'recipe_step',step:0}])assert.equal(parseTool(call(v)),null);
+ assert.equal(parseTool(call({intent:'stock'},'c','custom_db_query')),null);
+});
+test('realtime session requests one mic and sends only allowlisted tool results; stop closes hardware',async()=>{
+ let stopped=0,closed=0,paused=0,queried=0,ended=[],messages=[],statuses=[],peer;
+ const track={stop(){stopped++}},stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
+ class Peer{constructor(){peer=this;this.channel={readyState:'open',send:v=>messages.push(JSON.parse(v)),close(){closed++}}}addTrack(){}createDataChannel(){return this.channel}async createOffer(){return {sdp}}async setLocalDescription(o){this.localDescription=o}async setRemoteDescription(o){this.remote=o}close(){closed++}}
+ const audio={play:async()=>{},pause(){paused++}};
+ const voice=new KitchenRealtime({connect:async offer=>{assert.equal(offer,sdp);return sdp;},query:a=>{queried++;return {message:'Recorded stock: 1 lb',requiresTap:a.intent==='count'}},status:s=>statuses.push(s),ended:s=>ended.push(s),env:{navigator:{mediaDevices:{getUserMedia:async opts=>{assert.equal(opts.video,false);return stream;}}},RTCPeerConnection:Peer,document:{createElement:()=>audio}}});
+ await voice.start();peer.channel.onopen();
+ const event=JSON.stringify({type:'response.done',response:{status:'completed',output:[call({intent:'count',name:'Rice',quantity:2,unit:'lb'})]}});
+ voice.event(event);voice.event(event);
+ assert.equal(queried,1);assert.equal(messages.length,2);assert.equal(messages[0].item.type,'function_call_output');assert.equal(JSON.parse(messages[0].item.output).requiresTap,true);
+ assert.equal(messages[1].type,'response.create');
+ voice.stop('done');voice.stop('again');assert.equal(stopped,1);assert.equal(closed,2);assert.equal(paused,1);assert.deepEqual(ended,['done']);
+});
+test('closing before microphone permission resolves stops late audio tracks',async()=>{
+ let resolve,stops=0;const voice=new KitchenRealtime({status(){},ended(){},env:{navigator:{mediaDevices:{getUserMedia:()=>new Promise(r=>resolve=r)}}}});
+ const start=voice.start();voice.stop();resolve({getTracks:()=>[{stop(){stops++}}]});await start;assert.equal(stops,1);
+});
