@@ -58,3 +58,54 @@ export function guidePreview(draft,quantity,ingredients){
  const items=ingredients.filter(i=>i.recipe_version_id===draft.id).sort((a,b)=>(a.position??0)-(b.position??0)).map(i=>({...i,quantity:nround(Number(i.quantity)*multiplier)}));
  return {mode:draft.mode,items,batchYield:yieldQty,ordered,multiplier};
 }
+
+// Shared prep definitions are private draft recipes, not hard-coded formulae.
+export function guideComponents(versions){
+ const seen=new Set(),duplicates=new Set(),out=[];
+ for(const v of versions){
+  if(v.status!=='draft'||!String(v.description||'').startsWith('Guide component 2027-01-01 | '))continue;
+  const first=String(v.notes||'').split('\n')[0];if(!first.startsWith('COMPONENT: '))continue;
+  let c;try{c=JSON.parse(first.slice(11))}catch{continue}
+  if(!c||typeof c.key!=='string'||!/^[a-z0-9-]+$/.test(c.key)||v.description.split(' | ')[1]!==c.key||typeof c.name!=='string'||typeof c.unit!=='string'||!['ratio','batch','unknown','review','jar'].includes(c.mode)||!Array.isArray(c.rules)||!c.rules.length)continue;
+  if(seen.has(c.key))duplicates.add(c.key);seen.add(c.key);
+  out.push({...c,versionId:v.id,yieldQuantity:Number(v.yield_quantity),sourceNotes:String(v.notes||'').split('\n').slice(2).join('\n')});
+ }
+ return out.filter(c=>!duplicates.has(c.key));
+}
+function componentRuleMatches(rule,line,draft,ingredient){
+ if(!rule||!draft)return false;
+ if(rule.title&&normalize(rule.title)!==normalize(line.title))return false;
+ if(rule.variant&&normalize(rule.variant)!==normalize(draft.variant))return false;
+ return rule.kind==='plate'?!ingredient:rule.kind==='ingredient'&&!!ingredient&&normalize(rule.name)===normalize(ingredient.ingredient_name)&&normalize(rule.unit)===normalize(ingredient.unit);
+}
+export function sharedPrepPlan(lines,versions,ingredients,checks,date){
+ const drafts=guideDrafts(versions),components=guideComponents(versions),uncovered=[],rows=[];
+ const matched=lines.map(line=>({line,draft:guideForLine(line,drafts)}));
+ for(const {line,draft} of matched)if(!draft||draft.mode!=='linear')uncovered.push({...line,reason:!draft?'No exact guide draft':draft.mode==='batch'?'Choose batch size':'Resolve recipe version'});
+ for(const c of components){
+  let required=0;const sources=[],blocked=[];
+  for(const {line,draft} of matched){
+   if(!draft||!(Number(line.quantity)>0))continue;
+   const ii=ingredients.filter(i=>i.recipe_version_id===draft.id);
+   const plateRules=c.rules.filter(r=>componentRuleMatches(r,line,draft,null));
+   const ingredientRows=ii.filter(i=>c.rules.some(r=>componentRuleMatches(r,line,draft,i)));
+   if(!plateRules.length&&!ingredientRows.length)continue;
+   if(draft.mode!=='linear'||c.mode==='review'||!(Number(draft.yield_quantity)>0)){blocked.push(line.title);continue;}
+   const amount=plateRules.reduce((sum,r)=>sum+(Number(r.quantity)>0?Number(r.quantity)*Number(line.quantity):0),0)+ingredientRows.reduce((sum,i)=>sum+(Number(i.quantity)>0?Number(i.quantity)*Number(line.quantity)*draft.factor/Number(draft.yield_quantity):0),0);
+   if(amount>0){required+=amount;sources.push({name:line.title,variant:draft.variant,quantity:nround(amount),estimated:ingredientRows.some(i=>/estimate|approximate/i.test(i.preparation_note||''))});}
+  }
+  if(!required&&!blocked.length)continue;
+  required=nround(required);
+  const stockKey='guide-prep:'+c.key+'|'+c.unit,rawKey=c.raw?'guide-raw:'+c.key+'|'+c.raw.unit:null;
+  const check=checks.find(s=>s.plan_date===date&&s.ingredient_key===stockKey), rawCheck=checks.find(s=>s.plan_date===date&&s.ingredient_key===rawKey);
+  const make=blocked.length?null:shortage(required,check?.quantity);
+  let rawNeeded=null,batches=null;
+  if(make!==null&&c.raw&&typeof c.raw.unit==='string'){
+   if(c.mode==='ratio'&&Number(c.raw.perUnit)>0)rawNeeded=nround(make*Number(c.raw.perUnit));
+   if(c.mode==='batch'&&c.yieldQuantity>0&&Number(c.raw.perBatch)>0){batches=Math.ceil(make/c.yieldQuantity);rawNeeded=nround(batches*Number(c.raw.perBatch));}
+  }
+  const rawShortage=rawNeeded===null?null:rawNeeded===0?0:shortage(rawNeeded,rawCheck?.quantity);
+  rows.push({...c,required,sources,blocked,stockKey,rawKey,check,rawCheck,make,rawNeeded,rawShortage,batches});
+ }
+ return {rows,uncovered,matched:matched.length-uncovered.length};
+}
