@@ -16,6 +16,12 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   await import('../operations/app.mjs');
   const screen=nodes.get('screen'),click=dataset=>events.click({target:{closest:()=>({dataset})}});
   assert.match(screen.innerHTML,/Good morning, Ikenna/);
+  click({voiceAction:'open'});
+  assert.match(screen.innerHTML,/Ask your kitchen/);
+  click({voiceExample:'How much rice do I have?'});
+  await new Promise(resolve=>setTimeout(resolve,0));
+  assert.match(screen.innerHTML,/Recorded stock: 1 lb/);
+  click({voiceAction:'close'});
   assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
   assert.match(screen.innerHTML,/daily-plan/);
   assert.match(screen.innerHTML,/View full plan/);
@@ -39,6 +45,12 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/Notes &amp; source/);
   click({nav:'production'});
   assert.match(screen.innerHTML,/Preparation checklist/);
+  click({nav:'recipes'});
+  assert.match(screen.innerHTML,/Find a recipe/);
+  assert.match(screen.innerHTML,/Jollof rice &amp; chicken/);
+  click({recipeId:'v-jollof'});
+  assert.match(screen.innerHTML,/Scale to/);
+  click({nav:'production'});
   assert.match(screen.innerHTML,/Meal prep order cutoff/);
   const scheduleKey=screen.innerHTML.match(/data-task="([^"]+)"/)?.[1];
   assert.ok(scheduleKey);
