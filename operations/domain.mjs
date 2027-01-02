@@ -239,3 +239,51 @@ export function receiptLineValid(line,inventory){
  return line.action==='match'&&!!inv&&Number(inv.pack_size??1)>0&&line.qty!==null&&line.qty!==''&&Number.isFinite(Number(line.qty))&&Number(line.qty)>0&&line.price!==null&&line.price!==''&&Number.isFinite(Number(line.price))&&Number(line.price)>=0;
 }
 export function receiptReady(lines,inventory){return Array.isArray(lines)&&lines.length>0&&lines.some(l=>l.action==='match')&&lines.every(l=>receiptLineValid(l,inventory));}
+
+// Recipe library uses original version records plus the guide's separately labelled drafts.
+export function recipeLibrary(recipes,versions){
+ const guide=guideDrafts(versions),guideIds=new Set(guide.map(v=>v.id)),components=new Set(guideComponents(versions).map(c=>c.versionId));
+ const entries=recipes.map(r=>({r,v:versions.find(v=>v.id===r.current_version_id)})).filter(({v})=>v&&!guideIds.has(v.id)).map(({r,v})=>({id:v.id,recipeId:r.id,title:r.name,variant:'',version:v,mode:components.has(v.id)?'reference':v.status==='published'?'linear':'reference'}));
+ return [...entries,...guide.map(v=>({id:v.id,recipeId:v.recipe_id,title:v.title,variant:v.variant,version:v,mode:v.mode,guide:true}))].sort((a,b)=>a.title.localeCompare(b.title)||a.variant.localeCompare(b.variant));
+}
+export function recipeAmounts(entry,quantity,ingredients){
+ const v=entry.version,yieldQty=Number(v.yield_quantity),q=Number(quantity);
+ if(entry.guide){if(entry.mode==='unresolved')return {items:[],mode:'unresolved'};return guidePreview(v,q>0?q:yieldQty/v.factor,ingredients);}
+ const rows=ingredients.filter(i=>i.recipe_version_id===v.id).sort((a,b)=>(a.position??0)-(b.position??0));
+ if(entry.mode!=='linear'||!(yieldQty>0)||!(q>0))return {mode:'reference',items:rows};
+ return {mode:'linear',items:rows.map(i=>({...i,quantity:nround(Number(i.quantity)*q/yieldQty)}))};
+}
+export function kitchenIntent(text){
+ const q=String(text||'').trim().replace(/[?.!]+$/,'');
+ if(!q)return null;
+ if(/^(what (should|do) i (cook|prep|prepare)( today)?|what('?s| is) (next|on the plan)|today('?s)? (plan|tasks)|what do i need to do( today)?)$/i.test(q))return {intent:'today'};
+ if(/^(what (do i need to buy|should i buy)|shopping list|show (my )?shopping list)$/i.test(q))return {intent:'shopping'};
+ let m=q.match(/^(?:scale|show|make)\s+(.+?)\s+for\s+(\d+(?:\.\d+)?)\s*(portions?|servings?|plates?|wraps?|g|kg|lb|oz|cups?)?$/i);
+ if(m)return {intent:'recipe',name:m[1],quantity:Number(m[2]),...(m[3]?{unit:m[3]}:{})};
+ m=q.match(/^(?:recipe for|show recipe for|show me the recipe for|open recipe|how (?:do i|to) make)\s+(.+)$/i);
+ if(m)return {intent:'recipe',name:m[1]};
+ m=q.match(/^(?:how much|how many)\s+(.+?)\s+(?:do i have|is on hand|are on hand|is left|are left)$/i)||q.match(/^(?:check stock of|stock of|inventory for)\s+(.+)$/i);
+ if(m)return {intent:'stock',name:m[1]};
+ m=q.match(/^(?:count|record|set stock to|i have)\s+(\d+(?:\.\d+)?)\s+([a-z]+)\s+(?:of\s+)?(.+)$/i);
+ if(m)return {intent:'count',quantity:Number(m[1]),unit:m[2],name:m[3]};
+ return null;
+}
+export function validKitchenIntent(v){
+ if(!v||!['today','shopping','recipe','stock','count'].includes(v.intent))return null;
+ if(['today','shopping'].includes(v.intent))return {intent:v.intent};
+ if(typeof v.name!=='string'||!v.name.trim()||v.name.length>120)return null;
+ const out={intent:v.intent,name:v.name.trim()};
+ if(v.quantity!=null){if(typeof v.quantity!=='number'||!Number.isFinite(v.quantity)||v.quantity<0||v.quantity>1000000)return null;out.quantity=v.quantity;}
+ if(v.intent==='recipe'){if(out.quantity===0)return null;if(typeof v.unit==='string'&&v.unit.trim()&&v.unit.length<=30)out.unit=v.unit.trim();}
+ if(v.intent==='count'){if(out.quantity==null||typeof v.unit!=='string'||!v.unit.trim()||v.unit.length>30)return null;out.unit=v.unit.trim();}
+ return out;
+}
+export function matchKitchenName(rows,name,label){
+ const norm=s=>normalize(s).replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim(),q=norm(name);
+ if(!q)return [];
+ const exact=rows.filter(i=>norm(label(i))===q);
+ return exact.length?exact:rows.filter(i=>norm(label(i)).includes(q));
+}
+
+export function recipeScaleUnit(entry){return entry.guide?'portions':entry.version.yield_unit||'yield units';}
+export function sameKitchenUnit(a,b){const unit=x=>normalize(x).replace(/s$/,'');return !!a&&!!b&&unit(a)===unit(b);}
