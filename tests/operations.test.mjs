@@ -37,3 +37,27 @@ test('guide reference batches and unresolved versions are not scaled, and drafts
  assert.deepEqual(p.guidePreview({...d,mode:'unresolved'},3,items).items,[]);
  assert.equal(p.ingredientPlan([{key:'x',quantity:3}],[{line_key:'x',recipe_id:'r',yield_units_per_order_unit:1}],[{id:'r',current_version_id:'d'}],[base],items).unmapped.length,1);
 });
+
+test('shared prep aggregates across variants, subtracts measured prepared and raw stock, never inventory packs',()=>{
+ const draft=(id,title,variant,yield_quantity)=>({id,status:'draft',description:'Guide 2027-01-01 | '+title+' | '+variant+' | 1 | linear',yield_quantity,notes:'REVIEW: sample'});
+ const component=(meta,yield_quantity=100)=>({id:meta.key,status:'draft',description:'Guide component 2027-01-01 | '+meta.key,notes:'COMPONENT: '+JSON.stringify(meta)+'\n\nreference',yield_quantity});
+ const c=component({key:'sample',name:'Shared filling',unit:'g',mode:'ratio',rules:[{kind:'ingredient',name:'Cooked filling',unit:'g'}],raw:{name:'Raw filling',unit:'g',perUnit:2},inventory:['Filling 10lb']});
+ const versions=[draft('a','Plate A','Regular',2),draft('b','Plate B','Healthy',4),c];
+ const ingredients=[{recipe_version_id:'a',ingredient_name:'Cooked filling',quantity:200,unit:'g'},{recipe_version_id:'b',ingredient_name:'Cooked filling',quantity:400,unit:'g'}];
+ const lines=[{title:'Plate A',variant:'Regular',unit:'portion',quantity:2},{title:'Plate B',variant:'Healthy',unit:'portion',quantity:1},{title:'Plate A',variant:'Regular',unit:'order unit',quantity:5}];
+ const noChecks=p.sharedPrepPlan(lines,versions,ingredients,[],'2027-01-04');
+ assert.equal(noChecks.rows[0].required,300);assert.equal(noChecks.rows[0].make,null);assert.equal(noChecks.rows[0].rawNeeded,null);assert.equal(noChecks.uncovered.length,1);
+ const checks=[{plan_date:'2027-01-04',ingredient_key:'guide-prep:sample|g',quantity:100},{plan_date:'2027-01-04',ingredient_key:'guide-raw:sample|g',quantity:50},{plan_date:'2027-01-03',ingredient_key:'guide-prep:sample|g',quantity:500}];
+ const result=p.sharedPrepPlan(lines,versions,ingredients,checks,'2027-01-04').rows[0];assert.equal(result.make,200);assert.equal(result.rawNeeded,400);assert.equal(result.rawShortage,350);
+});
+test('shared batches, unknown yields and optional spice jars remain separate and do not scale nonlinear batches',()=>{
+ const linear={id:'a',status:'draft',description:'Guide 2027-01-01 | Sample plate | Regular | 1 | linear',yield_quantity:2},batch={id:'b',status:'draft',description:'Guide 2027-01-01 | Sample rice | Regular | 1 | batch',yield_quantity:20};
+ const c=(key,mode,rule,raw,yield_quantity,optional=false)=>({id:key,status:'draft',description:'Guide component 2027-01-01 | '+key,notes:'COMPONENT: '+JSON.stringify({key,name:key,unit:'cup',mode,rules:[rule],raw,optional}),yield_quantity});
+ const versions=[linear,batch,c('broth','batch',{kind:'ingredient',name:'Broth',unit:'cup'},{name:'Bones',unit:'g',perBatch:100},10),c('tripe','unknown',{kind:'ingredient',name:'Tripe',unit:'cup'},null,null),c('stock','review',{kind:'ingredient',name:'Stock',unit:'cup'},null,null),c('jar','jar',{kind:'plate',title:'Sample plate',variant:'Regular',quantity:.5},null,10,true)];
+ const ingredients=[{recipe_version_id:'a',ingredient_name:'Broth',quantity:6,unit:'cup',preparation_note:'ESTIMATE'},{recipe_version_id:'a',ingredient_name:'Tripe',quantity:2,unit:'cup'},{recipe_version_id:'b',ingredient_name:'Stock',quantity:5,unit:'cup'}];
+ const lines=[{title:'Sample plate',variant:'Regular',unit:'portion',quantity:4},{title:'Sample rice',variant:'Regular',unit:'portion',quantity:1}];
+ const checks=['broth','tripe','jar','stock'].map(key=>({plan_date:'x',ingredient_key:'guide-prep:'+key+'|cup',quantity:0}));
+ const rows=p.sharedPrepPlan(lines,versions,ingredients,checks,'x').rows;const get=k=>rows.find(r=>r.key===k);
+ assert.equal(get('broth').required,12);assert.equal(get('broth').batches,2);assert.equal(get('broth').rawNeeded,200);assert.equal(get('broth').sources[0].estimated,true);
+ assert.equal(get('tripe').rawNeeded,null);assert.equal(get('stock').make,null);assert.equal(get('stock').blocked.length,1);assert.equal(get('jar').required,2);assert.equal(get('jar').optional,true);
+});
