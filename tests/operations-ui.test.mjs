@@ -5,7 +5,8 @@ import assert from 'node:assert/strict';
 // This checks what is disclosed by default, not visual appearance or live persistence.
 test('demo screens disclose order and fulfillment controls only on request',async()=>{
  const nodes=new Map(),events={};
- const previous={document:globalThis.document,location:globalThis.location,window:globalThis.window};
+ const previous={document:globalThis.document,location:globalThis.location,window:globalThis.window,FormData:globalThis.FormData};
+ globalThis.FormData=class{constructor(f){this.values=f.values||{}}get(k){return this.values[k]??null}has(k){return Object.hasOwn(this.values,k)}};
  globalThis.location={search:'?demo=1'};
  globalThis.window={scrollTo(){}};
  globalThis.document={
@@ -64,6 +65,7 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({detail:'a'});
   assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
   click({nav:'capture'});
+  assert.match(screen.innerHTML,/name="kind"[\s\S]*Meal prep[\s\S]*Catering/);
   assert.match(screen.innerHTML,/<details class="disclosure" id="captureMenu">/);
   assert.match(screen.innerHTML,/Notes &amp; source/);
   click({nav:'production'});
@@ -71,6 +73,14 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({nav:'recipes'});
   assert.match(screen.innerHTML,/Find a recipe/);
   assert.match(screen.innerHTML,/Jollof rice &amp; chicken/);
+  click({manualRecipe:'new'});assert.match(screen.innerHTML,/New recipe/);
+  const form={id:'manualRecipeForm',values:{name:'Test recipe',yield:'3',yieldUnit:'portions',method:'Prepare rice\nCook rice'},querySelectorAll:()=>[{querySelector:k=>({value:{'[name=ingredient]':'Rice','[name=amount]':'2','[name=unit]':'lb'}[k]})}]};
+  events.submit({target:form,preventDefault(){}});assert.match(screen.innerHTML,/Review draft/);
+  let recipeApproval=screen.innerHTML.match(/data-manual-recipe="apply" data-manual-id="([^"]+)"/)?.[1];assert.ok(recipeApproval);
+  click({manualRecipe:'apply',manualId:recipeApproval});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Test recipe/);assert.doesNotMatch(screen.innerHTML,/Ask your kitchen/);
+  const version=screen.innerHTML.match(/data-recipe-publish="([^"]+)"/)?.[1];assert.ok(version);click({recipePublish:version});assert.match(screen.innerHTML,/Publish recipe/);
+  recipeApproval=screen.innerHTML.match(/data-manual-recipe="apply" data-manual-id="([^"]+)"/)?.[1];assert.ok(recipeApproval);click({manualRecipe:'apply',manualId:recipeApproval});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Published/);
+  click({recipeBack:'library'});
   click({recipeId:'v-jollof'});
   assert.match(screen.innerHTML,/Scale to/);
   click({nav:'production'});
@@ -96,6 +106,9 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/data-inventory-count=/);
   click({inventoryFilter:"all"});
   assert.match(screen.innerHTML,/Dry pasta/);
+  events.submit({target:{id:'',dataset:{inventoryAdjust:'pasta'},values:{mode:'purchase',quantity:'2'}},preventDefault(){}});
+  assert.match(screen.innerHTML,/Review stock adjustment/);assert.match(screen.innerHTML,/After<\/span><strong>3 lb/);
+  click({stockReview:'apply'});await new Promise(r=>setTimeout(r,0));assert.doesNotMatch(screen.innerHTML,/Review stock adjustment/);
   click({shoppingMode:"list"});
   assert.match(screen.innerHTML,/To buy/);
   click({receiptAction:"open"});
@@ -108,11 +121,20 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   click({nav:'fulfillment'});
   assert.doesNotMatch(screen.innerHTML,/data-status=/);
   click({detail:'a'});
+  assert.match(screen.innerHTML,/Packing checklist/);
+  const packKey=screen.innerHTML.match(/data-pack-key="([^"]+)"/)?.[1];assert.ok(packKey);
+  events.change({target:{dataset:{packOrder:'a',packKey},checked:true}});await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/1\/1 packed/);
+  click({fulfillmentKind:'catering'});assert.match(screen.innerHTML,/Private catering/);assert.doesNotMatch(screen.innerHTML,/Mark batch ready/);
+  click({fulfillmentKind:'meal_prep'});click({detail:'a'});
   assert.match(screen.innerHTML,/data-status="a"/);
   assert.match(screen.innerHTML,/data-customer="a" aria-expanded="false"/);
   click({message:'a'});
   assert.match(screen.innerHTML,/Message preview · not sent/);
   click({nav:'home'});
   assert.match(screen.innerHTML,/Needs your attention/);
+  click({nav:'capture'});
+  events.submit({target:{id:'captureForm',dataset:{},values:{kind:'meal_prep',label:'Text booking test',date:'2027-01-04',source:'text',confirmed:'on',notes:''},querySelectorAll:()=>[{querySelector:k=>({value:{'[name=dish]':'Jollof Rice Plate','[name=variant]':'Chicken','[name=quantity]':'2'}[k]})}]},preventDefault(){}});
+  await new Promise(r=>setTimeout(r,0));assert.match(screen.innerHTML,/Text booking test/);assert.match(screen.innerHTML,/Meal prep/);
+
  }finally{Object.assign(globalThis,previous)}
 });
