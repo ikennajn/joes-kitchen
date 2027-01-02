@@ -91,3 +91,9 @@
 .guide-card .line>div{min-width:0}
 .guide-card .line>.right{flex-shrink:0}
 .guide-card .guide-source{min-width:0;margin-top:10px}
+
+.prep-stock-input{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;min-width:0}
+.prep-stock-input input{min-width:0;width:100%}
+.prep-stock-form{margin:6px 0}
+.prep-raw{display:grid;gap:8px;border-top:1px solid var(--jk-line);padding-top:10px}
+.shared-prep .disclose-label{min-width:0}
