@@ -54,3 +54,19 @@ test('missing customer fields are returned as missing, not inferred; denied acce
  await withCustomerMock({shopify:{data:{order:{id:shopifyOrder,email:null,phone:null,shippingAddress:null}}}},async()=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,200);assert.deepEqual(r.payload.customer,{recipient:null,email:null,phone:null,address:[]});});
  await withCustomerMock({shopify:{errors:[{message:'Access denied',extensions:{code:'ACCESS_DENIED'}}],data:{order:{id:shopifyOrder,email:'sample@example.com'}}}},async()=>{const r=res();await handler(detailsRequest,r);assert.equal(r.code,403);assert.equal(r.payload.customer,undefined);assert.match(r.payload.message,/Level 2/);});
 });
+
+test('financial report is restricted to the verified kitchen household',async()=>{
+ await withCustomerMock({household:'other-kitchen'},async calls=>{const r=res();await handler({...authenticated,body:{action:'financials'}},r);assert.equal(r.code,403);assert.equal(calls.length,2);});
+});
+test('financial endpoint aggregates full order payments, mixed groups once, and returns no order PII',async()=>{
+ const before=global.fetch,keys=['SHOPIFY_SHOP_DOMAIN','SHOPIFY_API_VERSION','SHOPIFY_ADMIN_ACCESS_TOKEN','SHOPIFY_CLIENT_ID','SHOPIFY_CLIENT_SECRET'],old=Object.fromEntries(keys.map(k=>[k,process.env[k]]));
+ Object.assign(process.env,{SHOPIFY_SHOP_DOMAIN:'example.myshopify.com',SHOPIFY_API_VERSION:'2026-10',SHOPIFY_ADMIN_ACCESS_TOKEN:'test-token'});delete process.env.SHOPIFY_CLIENT_ID;delete process.env.SHOPIFY_CLIENT_SECRET;
+ const a={...sampleOrder('1',[{...sampleLine('a'),variant:{id:'variant-a',price:'15'}}],true),createdAt:new Date().toISOString(),netPaymentSet:{shopMoney:{amount:'120.25',currencyCode:'USD'}},email:'private@example.test'};
+ let deny=false,calls=0;
+ global.fetch=async(url,opts)=>{if(url.includes('/auth/v1/user'))return{ok:true,json:async()=>({id:'owner'})};if(url.includes('/rest/v1/household_members'))return{ok:true,json:async()=>[{household_id:kitchen}]};
+  assert.ok(url.endsWith('/graphql.json'));const {query}=JSON.parse(opts.body);calls++;
+  if(query.includes('OpsPaymentLines'))return {ok:true,json:async()=>deny?{errors:[{message:'Access denied',extensions:{code:'ACCESS_DENIED'}}]}:{data:{order:{lineItems:{nodes:[{...sampleLine('b'),product:{productType:'Catering'},variant:{id:'variant-b',price:'60'}}],pageInfo:{hasNextPage:false}}}}}};
+  assert.match(query,/netPaymentSet/);assert.match(query,/variant\{id price\}/);return {ok:true,json:async()=>({data:{shop:{currencyCode:'USD'},orders:{nodes:[a],pageInfo:{hasNextPage:false}}}})};
+ };
+ try{const r=res();await handler({...authenticated,body:{action:'financials'}},r);assert.equal(r.code,200);assert.equal(calls,2);assert.equal(r.payload.financials.daily[0].net,12025);assert.equal(r.payload.financials.daily[0].byKind.mixed.net,12025);assert.equal(r.payload.financials.daily[0].orders,1);assert.equal(r.payload.financials.prices.length,2);assert.doesNotMatch(JSON.stringify(r.payload),/private@example|test-token|#test-/);deny=true;const failed=res();await handler({...authenticated,body:{action:'financials'}},failed);assert.equal(failed.code,502);assert.equal(failed.payload.financials,undefined);}finally{global.fetch=before;for(const key of keys)if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key];}
+});

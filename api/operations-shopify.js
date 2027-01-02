@@ -34,6 +34,9 @@ function customerDetails(order){
  const a=order.shippingAddress;
  return {recipient:clean(a?.name),email:clean(order.email),phone:clean(order.phone)||clean(a?.phone),address:a?[clean(a.address1),clean(a.address2),[clean(a.city),clean(a.provinceCode),clean(a.zip)].filter(Boolean).join(' '),clean(a.country)].filter(Boolean):[]};
 }
+const FIN_LINE_FIELDS=LINE_FIELDS.replace('variant{id}','variant{id price}');
+const FIN_QUERY=`query OpsPayments($first:Int!,$after:String,$filter:String!){shop{currencyCode} orders(first:$first,after:$after,sortKey:CREATED_AT,reverse:true,query:$filter){nodes{id createdAt test tags netPaymentSet{shopMoney{amount currencyCode}} lineItems(first:15){nodes{${FIN_LINE_FIELDS}} pageInfo{hasNextPage endCursor}}}pageInfo{hasNextPage endCursor}}}`;
+const FIN_LINES=`query OpsPaymentLines($id:ID!,$after:String!){order(id:$id){lineItems(first:50,after:$after){nodes{${FIN_LINE_FIELDS}} pageInfo{hasNextPage endCursor}}}}`;
 const LINE_QUERY=`query OpsOrderLines($id:ID!,$after:String!){order(id:$id){lineItems(first:50,after:$after){nodes{${LINE_FIELDS}} pageInfo{hasNextPage endCursor}}}}`;
 class ImportError extends Error {constructor(category,message){super(message);this.category=category;}}
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -78,12 +81,12 @@ function nextCursor(connection,previous){
  if(typeof cursor!=='string'||!cursor||cursor===previous)throw new ImportError('INCOMPLETE_RESPONSE','Shopify returned an invalid page cursor.');
  return cursor;
 }
-async function completeLines(order,request){
+async function completeLines(order,request,lineQuery=LINE_QUERY){
  let connection=validateConnection(order.lineItems),nodes=[...connection.nodes],cursor=null;
  for(let page=0;connection.pageInfo.hasNextPage;page++){
   if(page>=100)throw new ImportError('ORDER_TOO_LARGE','An order exceeds the supported line-item limit.');
   cursor=nextCursor(connection,cursor);
-  const data=await request(LINE_QUERY,{id:order.id,after:cursor});
+  const data=await request(lineQuery,{id:order.id,after:cursor});
   connection=validateConnection(data.order?.lineItems);nodes.push(...connection.nodes);
  }
  if(new Set(nodes.map(l=>l.id)).size!==nodes.length)throw new ImportError('INCOMPLETE_RESPONSE','Shopify repeated an order line during pagination.');
@@ -106,8 +109,9 @@ module.exports=async(req,res)=>{
   const household=await owner(req.headers.authorization);
   if(!household)return res.status(403).json({message:'Kitchen owner authentication required.'});
   let body=req.body||{};if(typeof body==='string'){try{body=JSON.parse(body)}catch{return res.status(400).json({message:'Invalid request.'});}}
-  const customerRequest=body?.action==='customer';
-  if(body?.action&&!customerRequest)return res.status(400).json({message:'Unknown action.'});
+  const customerRequest=body?.action==='customer',financeRequest=body?.action==='financials';
+  if(financeRequest&&household!==KITCHEN_HOUSEHOLD)return res.status(403).json({message:'Joe’s Kitchen owner authentication required.'});
+  if(body?.action&&!customerRequest&&!financeRequest)return res.status(400).json({message:'Unknown action.'});
   let customerId;
   if(customerRequest){
    customerId=await customerOrderId(req.headers.authorization,household,body.orderId);
@@ -129,6 +133,20 @@ module.exports=async(req,res)=>{
     return res.status(502).json({message:'Customer details could not be loaded. Try again.'});
    }
   }
+  if(financeRequest){
+   const {localDay}=await import('../operations/domain.mjs'),{paymentSnapshot,periodStart}=await import('../operations/business.mjs');
+   const today=localDay(),start=periodStart(today,30),filter=`created_at:>='${start}T00:00:00Z'`;
+   let after=null,currency=null,rows=[],seen=new Set();
+   for(let page=0;page<100;page++){
+    const payload=await request(FIN_QUERY,{first:10,after,filter}),batch=validateConnection(payload.orders);
+    if(payload.shop?.currencyCode!=='USD')throw new ImportError('FINANCIAL_UNAVAILABLE','USD shop currency required.');
+    currency=payload.shop.currencyCode;
+    for(const order of batch.nodes){if(!order.id||seen.has(order.id))throw new ImportError('INCOMPLETE_RESPONSE','Duplicate order during pagination.');seen.add(order.id);rows.push(await completeLines(order,request,FIN_LINES));}
+    if(!batch.pageInfo.hasNextPage)return res.status(200).json({financials:paymentSnapshot(rows,currency,today)});
+    after=nextCursor(batch,after);
+   }
+   return res.status(422).json({message:'Financial window too large. No partial totals returned.'});
+  }
   const from=new Date(Date.now()-59*86400000).toISOString(),filter=`created_at:>='${from}'`;
   let after=null,orders=[],seenOrderIds=[];
   for(let page=0;page<100;page++){
@@ -138,5 +156,5 @@ module.exports=async(req,res)=>{
    after=nextCursor(batch,after);
   }
   return res.status(422).json({message:'Order window too large. No partial import returned.'});
- }catch(e){const category=e instanceof ImportError?e.category:'UNEXPECTED';console.error('operations sync failed',category);return res.status(502).json({message:customerMessages[category]||'Could not complete Shopify import. No partial results were returned.',code:category});}
+ }catch(e){const category=e instanceof ImportError?e.category:'UNEXPECTED';console.error('operations sync failed',category);return res.status(502).json({message:customerMessages[category]||(req.body?.action==='financials'?'Could not load Shopify payments. No partial totals returned.':'Could not complete Shopify import. No partial results were returned.'),code:category});}
 };

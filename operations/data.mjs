@@ -133,3 +133,14 @@ export async function saveCateringQuote(db,row,household,expected){
  if(!saved)throw Error('Another session changed this draft. Reopen the order to review it.');
  return saved;
 }
+
+// Insights fetches receipt metadata only, never images or customer information.
+export async function loadReceiptSummaries(db){
+ return all(db,'session_receipts','id,status,purchase_date,total,store_guess');
+}
+export async function loadShopifyFinancials(db){
+ const {data,error}=await db.auth.getSession();if(error||!data.session)throw Error('Sign in first.');
+ const r=await fetch('/api/operations-shopify',{method:'POST',cache:'no-store',headers:{Authorization:'Bearer '+data.session.access_token,'Content-Type':'application/json'},body:JSON.stringify({action:'financials'})});
+ const payload=await r.json().catch(()=>({}));if(!r.ok||!payload.financials)throw Error(payload.message||'Shopify payments unavailable.');
+ return payload.financials;
+}

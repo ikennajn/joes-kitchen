@@ -46,7 +46,7 @@ test('demo screens disclose order and fulfillment controls only on request',asyn
   assert.match(screen.innerHTML,/<strong>6<\/strong><span>Orders/);
   assert.match(screen.innerHTML,/daily-plan/);
   assert.match(screen.innerHTML,/View full plan/);
-  click({nav:'insights'});assert.match(screen.innerHTML,/Business insights/);assert.match(screen.innerHTML,/Revenue, costs and profit margins are not connected/);
+  click({nav:'insights'});assert.match(screen.innerHTML,/Business insights/);assert.match(screen.innerHTML,/Payments are received less refunded/);await new Promise(resolve=>setTimeout(resolve,0));assert.match(screen.innerHTML,/Refresh/);assert.match(screen.innerHTML,/\$375.00/);assert.match(screen.innerHTML,/\$82.50/);click({insightsDays:'7'});assert.match(screen.innerHTML,/data-insights-days="7" aria-pressed="true"/);assert.match(screen.innerHTML,/Dish economics/);
   click({nav:'orders'});
   assert.doesNotMatch(screen.innerHTML,/data-order-details=/);
   assert.doesNotMatch(screen.innerHTML,/class="order-items"/);
